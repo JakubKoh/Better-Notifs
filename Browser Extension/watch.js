@@ -23,13 +23,21 @@ if(location.hostname==="claude.ai"){
  new MutationObserver(check).observe(document.body,{childList:true,subtree:true})
 }else{
  let playing=false
+ function focusState(){return document.visibilityState==="visible" && document.hasFocus() ? "yes":"no"}
+ function announce(){send({kind:"view",youtubeFocus:focusState()})}
+ window.addEventListener("focus",announce)
+ window.addEventListener("blur",announce)
+ document.addEventListener("visibilitychange",announce)
+ window.addEventListener("pagehide",()=>send({kind:"paused",youtubeFocus:"no"}))
+ announce()
+ setInterval(()=>{if(focusState()==="yes")announce()},4000)
  function report(){
   const v=document.querySelector("video")
   if(v&&!v.paused&&!v.ended&&v.readyState>=2){
    playing=true
    const id=new URL(location.href).searchParams.get("v")||location.pathname.match(/^\/shorts\/([\w-]+)/)?.[1]
    const art=id&&/^[\w-]{11}$/.test(id)?"https://i.ytimg.com/vi/"+id+"/mqdefault.jpg":navigator.mediaSession?.metadata?.artwork?.[0]?.src||""
-   send({kind:"youtube",art,title:(navigator.mediaSession?.metadata?.title||document.title.replace(/ - YouTube( Music)?$/,"")).slice(0,200),artist:(navigator.mediaSession?.metadata?.artist||"").slice(0,120)})
+   send({kind:"youtube",youtubeFocus:focusState()==="yes"?"yes":"background",art,title:(navigator.mediaSession?.metadata?.title||document.title.replace(/ - YouTube( Music)?$/,"")).slice(0,200),artist:(navigator.mediaSession?.metadata?.artist||"").slice(0,120)})
   }else if(playing){playing=false;send({kind:"paused"})}
  }
  for(const event of ["playing","pause","ended"])document.addEventListener(event,report,true)

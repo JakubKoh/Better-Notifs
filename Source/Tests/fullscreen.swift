@@ -20,17 +20,18 @@ var hits=0
 NotificationCenter.default.addObserver(forName:NSWindow.didEnterFullScreenNotification,object:w,queue:.main){_ in
  print("Fullscreen entered",w.styleMask.contains(.fullScreen),w.frame)
  try! Data().write(to:flag)
- for t in [1.4,3.8,6.9]{
+ for t in [0.9,1.52,2.7,3.7,4.9,6.9]{
   DispatchQueue.main.asyncAfter(deadline:.now()+t){
    let list=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as! [[String:Any]]
    let front=list.firstIndex{($0["kCGWindowOwnerPID"] as? Int32)==proc.processIdentifier && ($0["kCGWindowLayer"] as? Int)==Int(NSWindow.Level.screenSaver.rawValue)}
    let back=list.firstIndex{($0["kCGWindowNumber"] as? Int)==w.windowNumber}
-   if let front,let back,front<back,w.styleMask.contains(.fullScreen),app.isActive {hits+=1;print("PASS overlay above full-screen app with focus retained",t)}
+   let hidden=t==1.52 || t==3.7
+   if let back, (hidden ? front==nil : (front ?? Int.max)<back),w.styleMask.contains(.fullScreen),app.isActive {hits+=1;print("PASS full-screen overlay",hidden ? "hidden":"visible",t)}
    else {print("FAIL",front as Any,back as Any,app.isActive)}
   }
  }
 }
 DispatchQueue.main.asyncAfter(deadline:.now()+2){app.activate(ignoringOtherApps:true);w.makeKeyAndOrderFront(nil)}
 DispatchQueue.main.asyncAfter(deadline:.now()+2.5){w.toggleFullScreen(nil)}
-DispatchQueue.main.asyncAfter(deadline:.now()+14){print("Overlay checks passed",hits);app.terminate(nil)}
+DispatchQueue.main.asyncAfter(deadline:.now()+14){print("Overlay checks passed",hits);if hits != 6 || proc.isRunning || proc.terminationStatus != 0 {exit(1)};app.terminate(nil)}
 app.run()

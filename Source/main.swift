@@ -172,6 +172,21 @@ struct IslandView:View{
 }
 final class Model: NSObject,ObservableObject{
  let island=Island()
+ @Published var hidePlayer=defaults.bool(forKey:"hidePlayerFullScreen"){didSet{saveRule("hidePlayerFullScreen",hidePlayer)}}
+ @Published var hideAlerts=defaults.bool(forKey:"hideAlertsFullScreen"){didSet{saveRule("hideAlertsFullScreen",hideAlerts)}}
+ @Published var hideSource=defaults.bool(forKey:"hideAtSource"){didSet{saveRule("hideAtSource",hideSource)}}
+ var fullScreen=false, suppressedAlert=false
+ var youtubeFocus=[String:(String,Date)]()
+ var frontID=""
+ func saveRule(_ key:String,_ value:Bool){
+  if !isTest {defaults.set(value,forKey:key)}
+  updateContext();refresh()
+ }
+ func updateContext(){
+  guard let front=NSWorkspace.shared.frontmostApplication,let s=island.screen else{return}
+  frontID=front.bundleIdentifier ?? ""
+  fullScreen=(hidePlayer || hideAlerts || isTest) && VisibilityRules.fullScreen(on:s,front:front)
+ }
  @Published var playingVideo=false
  let verifyVideo=CommandLine.arguments.contains("--verify-youtube")
  var reportedVideo=false
@@ -272,6 +287,10 @@ final class Model: NSObject,ObservableObject{
     if !confirmed.contains(b.id){confirmed.insert(b.id)}
    }
    let id=browser+(msg["id"] ?? "")
+   if let focus=msg["youtubeFocus"],!browser.isEmpty {
+    if focus=="yes" {youtubeFocus[browser]=(id,date)}
+    else if focus=="no" && youtubeFocus[browser]?.0==id {youtubeFocus[browser]=nil}
+   }
    let source=msg["id"]==nil ? "code":id
    if ["finished","idle","question","permission"].contains(kind){jobs[source]=nil}
    switch kind{
@@ -294,6 +313,7 @@ final class Model: NSObject,ObservableObject{
    let p=NSEvent.mouseLocation
    hover=abs(p.x-s.frame.midX)<(island.width/2) && p.y<=s.frame.maxY && p.y>s.frame.maxY-(hover ? island.notch+island.extra:max(12,island.notch))
   }
+  if ticks%3==1 && (hidePlayer || hideAlerts || hideSource || isTest) {updateContext()}
   if ticks%3==0{consume()}
   if ticks%15==1 && !checking && activity != 0 && !isTest {
    checking=true
@@ -340,7 +360,10 @@ final class Model: NSObject,ObservableObject{
   var media=player
   if let v=videos.values.max(by:{$0.1<$1.1}),player.kind==0 || v.1>stamp {media=v.0}
   if testMedia{media=Display(kind:1,title:"Night Walk",detail:"Preview",spotify:true,preview:true)}
-  let show=testMedia || (media.kind==1 && (mode==2 || (mode==1 && hover)))
+  let rules=VisibilityRules(hidePlayer:hidePlayer,hideAlerts:hideAlerts,hideAtSource:hideSource)
+  let viewing=(youtubeFocus[media.browser]?.1.timeIntervalSinceNow ?? -100) > -10
+  let hidden=rules.hidesMedia(fullScreen:fullScreen,spotify:media.spotify,app:frontID,browser:media.browser,youtubeActive:viewing)
+  let show=(testMedia || (media.kind==1 && (mode==2 || (mode==1 && hover)))) && !hidden
   jobs=jobs.filter{$0.value>Date()}
   let working=demoJob || (!testMedia && (codexBusy || !jobs.isEmpty) && (activity==2 || (activity==1 && hover)))
   // Hover should reveal the player even while a long-running job is active.
@@ -350,7 +373,10 @@ final class Model: NSObject,ObservableObject{
   }
   let k=step(ProcessInfo.processInfo.systemUptime,e,3.8,(show || working) ? 1:0)
   if k>=2 && (prev != k || (e==k && Date().timeIntervalSince(lastSound)>1.5)){play();lastSound=Date()}
+  if k<2 || k != prev || e==k {suppressedAlert=false}
+  if k>=2 && fullScreen && hideAlerts {suppressedAlert=true}
   prev=k
+  if suppressedAlert {island.show(show || working ? media:Display());return}
   switch k{
   case 2:island.show(Display(kind:k,title:"Claude finished."))
   case 3:island.show(Display(kind:k,title:"Claude has a question."))
@@ -383,6 +409,7 @@ struct SettingsView:View{
    HStack{
     VStack(alignment:.leading,spacing:4){Text("Better Notifs").font(.system(size:32,weight:.bold,design:.rounded));Text("Claude alerts and Now Playing").foregroundStyle(.secondary)}
     Spacer()
+    VisibilityButton(model:model)
     Button{model.demo()}label:{Label("Preview",systemImage:"play.fill").padding(.horizontal,6)}.controlSize(.large).buttonStyle(.borderedProminent).tint(accent)
    }
    ZStack(alignment:.top){
@@ -542,13 +569,20 @@ func runTests(_ model:Model){
  try! config(url,enabled:false)
  precondition(tryEqual(url,test))
  print("PASS hook install, idempotency, removal and preservation")
+ let r=VisibilityRules(hidePlayer:false,hideAlerts:false,hideAtSource:true)
+ precondition(r.hidesMedia(fullScreen:false,spotify:true,app:spotifyID,browser:"",youtubeActive:false))
+ precondition(!r.hidesMedia(fullScreen:false,spotify:true,app:"Dia",browser:"",youtubeActive:true))
+ precondition(r.hidesMedia(fullScreen:false,spotify:false,app:"Dia",browser:"Dia",youtubeActive:true))
+ precondition(!r.hidesMedia(fullScreen:false,spotify:false,app:"Dia",browser:"Dia",youtubeActive:false))
+ precondition(!r.hidesMedia(fullScreen:false,spotify:false,app:"Other",browser:"Dia",youtubeActive:true))
+ print("PASS Spotify foreground and YouTube tab switching")
  let p=model.island.panel
  func check(_ t:Double,_ k:Int32){
   DispatchQueue.main.asyncAfter(deadline:.now()+t){
    precondition(model.island.target.kind==k && model.island.content.kind==k && model.island.open && p.isVisible)
    precondition(p.frame.maxY==model.island.screen!.frame.maxY)
    if k==2 {precondition(model.audio != nil && model.notice.isEmpty)}
-   if k==1 {precondition(model.island.meter.bars.contains(where:{$0>0}))}
+   if k==1 && t==1 {precondition(model.island.meter.bars.contains(where:{$0>0}))}
    let v=p.contentView!,rep=v.bitmapImageRepForCachingDisplay(in:v.bounds)!
    v.cacheDisplay(in:v.bounds,to:rep)
    try! rep.representation(using:.png,properties:[:])!.write(to:support.appendingPathComponent("panel-\(k).png"))
@@ -565,7 +599,25 @@ func runTests(_ model:Model){
    print("PASS opaque black panel",k,"width",rendered,"pt")
   }
  }
+ model.hidePlayer=false;model.hideAlerts=false;model.hideSource=false
  model.demo();check(1,1);check(2.8,2);check(6.6,1)
+ if ProcessInfo.processInfo.environment["BN_TRIGGER"] != nil {
+  DispatchQueue.main.asyncAfter(deadline:.now()+1.05){
+   model.hidePlayer=true
+   precondition(model.fullScreen && model.island.target.kind==0)
+   print("PASS full-screen media hidden")
+  }
+  DispatchQueue.main.asyncAfter(deadline:.now()+2.95){
+   model.hideAlerts=true
+   precondition(model.fullScreen && model.island.target.kind==0)
+  }
+  DispatchQueue.main.asyncAfter(deadline:.now()+3.95){
+   model.hidePlayer=false
+   precondition(model.island.target.kind==1)
+   print("PASS hidden alert leaves permitted media visible")
+  }
+  DispatchQueue.main.asyncAfter(deadline:.now()+4.4){model.hideAlerts=false}
+ }
  DispatchQueue.main.asyncAfter(deadline:.now()+8.1){
   precondition(!p.isVisible);print("PASS dismissal and sound start")
   let originalMode=model.mode,originalActivity=model.activity

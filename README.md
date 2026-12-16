@@ -4,7 +4,7 @@ A small menu bar app for Apple silicon Macs. The notch drops down to show Claude
 
 [Download the Apple silicon app](https://github.com/JakubKoh/Better-Notifs/raw/refs/heads/main/Better-Notifs-arm64.zip) · [Setup and tests](Getting%20Started.txt) · [MIT license](LICENSE)
 
-<img src="Source/Animations/Goose.gif" alt="Animated goose" width="70"> <img src="Source/Animations/Duck.gif" alt="Walking duck" width="70"> <img src="Source/Animations/Frog.gif" alt="Animated frog" width="70">
+<img src="Source/Animations/Goose.gif" alt="Animated goose" width="70"> <img src="Docs/duck-forward.gif" alt="Duck walking to the right" width="140"> <img src="Source/Animations/Frog.gif" alt="Animated frog" width="70">
 
 ## Getting started
 
@@ -14,6 +14,16 @@ Requires macOS 13 or later on Apple silicon. Live audio levels require macOS 14.
 2. **Working** defaults to **On hover** with the goose. Choose **Always** for continuous visibility while a task is running. Use the small play button to try a companion.
 3. **Now Playing** defaults to **On hover** and remembers your choice. Choose **On hover** or **Always** for artwork, title, artist or channel, and audio levels that pick up colors from the artwork.
 4. Use the green macOS window button for full screen. Closing settings keeps the app running. Click its Dock icon or select Open Better Notifs from the menu bar checkmark to reopen it.
+
+## Visibility
+
+Open Visibility beside Preview to choose when the notch stays quiet. All three options start off.
+
+- Hide Now Playing in full screen hides the player, including on hover.
+- Hide notifications in full screen suppresses Claude banners. Your chosen sound still plays. Hidden banners do not replay when you return.
+- Hide Now Playing in YouTube or Spotify hides the player when the corresponding YouTube tab or Spotify app is in front. Switching to another tab or app restores your usual display mode.
+
+YouTube tab detection needs Better Notifs extension 1.2 or newer. After updating the app, reload the extension on the browser’s extensions page, then refresh open YouTube tabs. If your browser loaded a temporary copy, use Set up browsers to load the current folder. No additional browser permissions are needed.
 
 ## Connections and privacy
 
