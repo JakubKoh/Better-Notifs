@@ -9,7 +9,7 @@ let settings=home.appendingPathComponent(".claude/settings.json")
 let bridge=support.appendingPathComponent("bn-bridge")
 let defaults=UserDefaults.standard
 let accent=Color(red:0.87,green:0.34,blue:0.16)
-let mint=Color(red:0.38,green:0.91,blue:0.67)
+let tangerine=Color(red:1,green:0.59,blue:0.24)
 let sounds=["Glass","Tink","Ping","Pop","Purr","Submarine","Bottle","Blow","Frog","Funk","Hero","Morse","Sosumi","Basso"]
 typealias Dict=[String:Any]
 func json(_ obj:Any)throws->Data {try JSONSerialization.data(withJSONObject:obj,options:[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes])}
@@ -110,7 +110,7 @@ struct Flare:Shape{
 struct Display:Equatable{
  var kind:Int32=0,title="",detail="",spotify=false,art="",browser="",preview=false,mascot="Goose"
  var icon:String {switch kind{case 1:return spotify ? "waveform":"play.fill";case 2:return "checkmark";case 3:return "questionmark";default:return "hand.raised.fill"}}
- var color:Color {kind==1 ? (spotify ? mint:.red) : kind==2 ? mint:.orange}
+ var color:Color {kind==1 ? (spotify ? tangerine:.red) : kind==2 ? tangerine:.orange}
 }
 final class Island:ObservableObject{
  @Published var open=false; @Published var visible=false; @Published var content=Display()
@@ -360,9 +360,9 @@ struct SettingsView:View{
     Button{model.demo()}label:{Label("Preview",systemImage:"play.fill").padding(.horizontal,6)}.controlSize(.large).buttonStyle(.borderedProminent).tint(accent)
    }
    ZStack(alignment:.top){
-    RoundedRectangle(cornerRadius:18).fill(LinearGradient(colors:[Color(red:0.15,green:0.24,blue:0.24),Color(red:0.35,green:0.48,blue:0.42)],startPoint:.topLeading,endPoint:.bottomTrailing))
+    RoundedRectangle(cornerRadius:18).fill(LinearGradient(colors:[Color(red:0.51,green:0.18,blue:0.07),Color(red:0.91,green:0.38,blue:0.12),Color(red:1,green:0.65,blue:0.32)],startPoint:.topLeading,endPoint:.bottomTrailing))
     Flare().fill(.black).frame(width:232,height:62)
-    HStack(spacing:7){Image(systemName:"checkmark").foregroundStyle(mint).font(.headline);Text("Claude finished.").foregroundStyle(.white).font(.system(size:13,weight:.semibold))}.padding(.top,34)
+    HStack(spacing:7){Image(systemName:"checkmark").foregroundStyle(tangerine).font(.headline);Text("Claude finished.").foregroundStyle(.white).font(.system(size:13,weight:.semibold))}.padding(.top,34)
    }.frame(height:90)
    group{
     row("speaker.wave.2","Alert sound",""){Picker("",selection:$model.sound){ForEach(sounds+["Silent"],id:\.self){Text($0).tag($0)};if let c=model.custom{Text(URL(fileURLWithPath:c).lastPathComponent).tag("Custom")}}.labelsHidden().frame(width:135);Button("Choose file…"){model.choose()};Button{model.play()}label:{Image(systemName:"play.fill")}.help("Play sound")}
@@ -383,7 +383,7 @@ struct SettingsView:View{
     }
     Divider().padding(.leading,63)
     row("macwindow","Claude Desktop",model.access ? "Accessibility enabled · watches the main window":"Needs Accessibility to detect the Stop button"){
-     if model.access{Image(systemName:"checkmark.circle.fill").foregroundStyle(.green).font(.title2)}else{Button("Open Settings"){_ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary);NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)}}
+     if model.access{Image(systemName:"checkmark.circle.fill").foregroundStyle(tangerine).font(.title2)}else{Button("Open Settings"){_ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary);NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)}}
     }
     Divider().padding(.leading,63)
     row("globe","Claude web & YouTube","Chrome and Chromium browsers"){

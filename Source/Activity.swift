@@ -29,7 +29,7 @@ struct WorkingDots: View {
                 ForEach(0..<3, id: \.self) { i in
                     let phase = tick.date.timeIntervalSinceReferenceDate * 5.7 - Double(i)*0.82
                     let lift = reduceMotion ? 0.6 : max(0, sin(phase))
-                    Circle().fill(mint).frame(width: 4, height: 4)
+                    Circle().fill(tangerine).frame(width: 4, height: 4)
                         .opacity(0.45 + 0.55 * lift).offset(y: -3 * lift)
                 }
             }.frame(height: 12)
