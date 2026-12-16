@@ -16,7 +16,7 @@ private final class Tap {
   guard AudioObjectGetPropertyDataSize(sys,&address,0,nil,&size)==0 else{return false}
   var ids=[AudioObjectID](repeating:0,count:Int(size)/4)
   guard AudioObjectGetPropertyData(sys,&address,0,nil,&size,&ids)==0 else{return false}
-  let names=spotify ? ["com.spotify.client"] : (browser.isEmpty ? ["com.google.chrome","company.thebrowser.browser","com.brave.browser","com.microsoft.edgemac"]:[browser.lowercased()])
+  let names=spotify ? ["com.spotify.client"] : (browser.isEmpty ? ["com.google.chrome","company.thebrowser.browser","company.thebrowser.dia","com.brave.browser","com.microsoft.edgemac"]:[browser.lowercased()])
   let sources=ids.filter{ id in
    var key=AudioObjectPropertyAddress(mSelector:kAudioProcessPropertyBundleID,mScope:kAudioObjectPropertyScopeGlobal,mElement:0)
    var name:Unmanaged<CFString>?

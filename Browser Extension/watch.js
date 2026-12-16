@@ -1,4 +1,5 @@
 const send = data => { if(chrome.runtime?.id) chrome.runtime.sendMessage(data).catch(()=>{}) }
+send({kind:"connected"})
 if(location.hostname==="claude.ai"){
  let busy=false, idle=0, question=false, path=location.pathname
  function check(){

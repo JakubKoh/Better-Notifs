@@ -12,16 +12,16 @@ Requires macOS 13 or later on Apple silicon. Live audio levels require macOS 14.
 
 1. Unzip the app, move it to Applications and open it. Click **Preview** to try an alert. Pick a built-in sound or choose a local audio file.
 2. **Working** defaults to **On hover** with the goose. Choose **Always** for continuous visibility while a task is running. Use the small play button to try a companion.
-3. **Now Playing** starts off. Choose **On hover** or **Always** for artwork, title, artist or channel, and audio levels that pick up colors from the artwork.
+3. **Now Playing** defaults to **On hover** and remembers your choice. Choose **On hover** or **Always** for artwork, title, artist or channel, and audio levels that pick up colors from the artwork.
 4. Use the green macOS window button for full screen. Closing settings keeps the app running. Click its Dock icon or select Open Better Notifs from the menu bar checkmark to reopen it.
 
 ## Connections and privacy
 
-- **Claude Code** — Connect installs local hooks in your user settings with a backup. Restart existing sessions. Disconnect removes the hooks.
+- **Claude Code** — On launch, Better Notifs detects Claude Code, backs up your settings and adds four local event hooks. Restart existing sessions. Disconnect removes these hooks and prevents automatic reconnection.
 - **Claude Desktop** — grant Accessibility to detect response controls in the main window. English button labels and question detection are heuristics. Switching conversations or stopping a reply can affect alerts.
-- **Claude web and YouTube** — Set up registers a local native messaging helper and reveals the extension folder. Load it as an unpacked extension in a Chromium browser and reload your tabs. Safari and Firefox are unsupported.
+- **Claude web and YouTube** — On launch the app prepares a local native messaging helper for each supported browser it finds. Click **Set up browsers**, then **Open** by the browser you use. Enable Developer mode and drag the orange folder onto the extensions page. Reload your tabs. Repeat per browser and profile. A checkmark appears after the helper hears from the browser. Chrome, Arc, Dia, Edge, Brave, Chromium and Vivaldi are detected. Browser policies may restrict unpacked extensions. Safari and Firefox are unsupported.
 - **Codex** — when Working is enabled, the app looks for task start and stop markers in recent local session files. It reads a bounded portion of changed files on this Mac. No chat text is saved by Better Notifs or uploaded. This is a working indicator only. Older sessions and changes to the log format may be missed.
-- **Spotify and browser audio** — allow Spotify automation and system audio recording for artwork and live levels. Audio samples stay in memory. Other tabs in the same browser may influence the meter. Artwork requests go to the corresponding image servers.
+- **Spotify and browser audio** — Spotify connects automatically when already authorized. Otherwise click **Connect** and allow Spotify automation. Allow system audio recording for live levels. Audio samples stay in memory. Other tabs in the same browser may influence the meter. Artwork requests go to the corresponding image servers.
 
 A working task takes priority over music. Claude alerts take priority over both. The overlay follows the pointer between displays and supports native full-screen Spaces. Exclusive or protected video modes may differ.
 

@@ -11,19 +11,23 @@ Choose file lets you pick a local sound. Keep that file in place. To test it, cl
 CONNECTIONS
 
 Claude Code
-Click Connect, then start a new Claude Code session. The app adds Stop, PreToolUse for AskUserQuestion, and Notification hooks to your user settings. UserPromptSubmit starts the working animation. It saves a backup next to the file. Disconnect removes these hooks.
+Better Notifs automatically connects on launch. Restart existing Claude Code sessions. The app adds Stop, PreToolUse for AskUserQuestion, and Notification hooks to your user settings. UserPromptSubmit starts the working animation. It saves a backup next to the file. Disconnect removes these hooks and prevents automatic reconnection.
 
 Claude Desktop
 Click Open Settings and enable Better Notifs in Privacy & Security → Accessibility. Detection follows the main window’s English Stop and composer controls. Switching conversations, very short responses, manually stopping a reply or changes to Claude’s interface can cause missed or extra alerts. A nearby question mark helps classify questions.
 
 Claude web and YouTube
-Click Set up. In Chrome, open chrome://extensions, turn on Developer mode, click Load unpacked and select the Browser Extension folder highlighted in Finder. Reload your Claude and YouTube tabs. Use the equivalent extensions page in Arc, Brave or Edge. Safari and Firefox are not supported. The extension sends event types and media metadata to the local helper. It does not forward chat text. To remove it, use the browser’s extensions page.
+Better Notifs prepares the helper for each supported browser automatically.
+1. Click Set up browsers. Choose Open next to your browser. Allow Better Notifs to open the extensions page if asked. If it doesn’t open, use Copy address and paste it into that browser.
+2. Turn on Developer mode. Drag the orange folder from the small setup window onto the extensions page. If necessary use Copy path, click Load unpacked, press Shift-Command-G, paste the path, press Return and select the folder.
+3. Refresh your YouTube and Claude tabs. A checkmark indicates that the browser has contacted Better Notifs during this run. Repeat for other browsers and profiles you use.
+ Safari and Firefox are not supported. The extension sends event types and media metadata to the local helper. It does not forward chat text. To remove it, use the browser’s extensions page.
 
 NOW PLAYING
 
 Off hides the player. On hover shows it when you move the pointer to the notch. Always keeps it visible during playback. Claude alerts temporarily take its place.
 
-Allow Spotify automation for current track and cover art. For live audio levels on macOS 14.2 or newer, allow system audio recording if prompted. The meter measures the player or browser output locally. Other audible tabs in the same browser may contribute. Audio samples are never stored. If levels are unavailable the bars stay flat. Artwork loads from Spotify or YouTube image servers, with an icon fallback.
+Spotify is detected automatically. If Connect appears beside Spotify, click it and allow access to current track and cover art. For live audio levels on macOS 14.2 or newer, allow system audio recording if prompted. The meter measures the player or browser output locally. Other audible tabs in the same browser may contribute. Audio samples are never stored. If levels are unavailable the bars stay flat. Artwork loads from Spotify or YouTube image servers, with an icon fallback.
 
 BUILD AND TEST
 

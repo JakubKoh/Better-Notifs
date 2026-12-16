@@ -13,14 +13,16 @@ let tangerine=Color(red:1,green:0.59,blue:0.24)
 let sounds=["Glass","Tink","Ping","Pop","Purr","Submarine","Bottle","Blow","Frog","Funk","Hero","Morse","Sosumi","Basso"]
 typealias Dict=[String:Any]
 func json(_ obj:Any)throws->Data {try JSONSerialization.data(withJSONObject:obj,options:[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes])}
+let hookSpecs=[("UserPromptSubmit","","working"),("Stop","","finished"),("PreToolUse","AskUserQuestion","question"),("Notification","permission_prompt|elicitation_dialog|agent_needs_input","permission")]
+func hookCommand(_ event:String)->String{"\"$HOME/Library/Application Support/Better Notifs/bn-bridge\" "+event}
 func config(_ url:URL,enabled:Bool)throws {
  let original=fm.fileExists(atPath:url.path) ? try Data(contentsOf:url):nil
  guard var root=try JSONSerialization.jsonObject(with:original ?? Data("{}".utf8)) as? Dict,
  var hooks=(root["hooks"] ?? Dict()) as? Dict else {throw CocoaError(.fileReadCorruptFile)}
  if enabled && root["disableAllHooks"] as? Bool == true {throw NSError(domain:"Better Notifs",code:1,userInfo:[NSLocalizedDescriptionKey:"Claude has disabled all hooks."])}
- for (name,match,event) in [("UserPromptSubmit","","working"),("Stop","","finished"),("PreToolUse","AskUserQuestion","question"),("Notification","permission_prompt|elicitation_dialog|agent_needs_input","permission")]{
+ for (name,match,event) in hookSpecs{
   guard var list=(hooks[name] ?? [Dict]()) as? [Dict] else{throw CocoaError(.fileReadCorruptFile)}
-  let command="\"$HOME/Library/Application Support/Better Notifs/bn-bridge\" "+event
+  let command=hookCommand(event)
   list.removeAll{ group in
    let items=group["hooks"] as? [Dict]
    return items?.count==1 && items?.first?["command"] as? String == command
@@ -33,6 +35,7 @@ func config(_ url:URL,enabled:Bool)throws {
   hooks[name]=list.isEmpty ? nil:list
  }
  root["hooks"]=hooks.isEmpty ? nil:hooks
+ if let original,try json(root)==json(JSONSerialization.jsonObject(with:original)){return}
  try fm.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
  if let original {
   let backup=url.deletingLastPathComponent().appendingPathComponent("settings.before-drop-\(UUID().uuidString).bak")
@@ -48,23 +51,7 @@ func installBridge()throws{
  if (try? Data(contentsOf:bridge)) != binary {try binary.write(to:bridge,options:.atomic)}
  try fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:bridge.path)
 }
-func browserSetup()throws{
- try installBridge()
- let manifest:Dict=["name":"local.betternotifs.bridge","description":"Better Notifs event receiver","path":bridge.path,"type":"stdio","allowed_origins":["chrome-extension://jicphoggmiapgmhnehlhiddjllfomecn/"]]
- for dir in ["Google/Chrome","Arc/User Data","BraveSoftware/Brave-Browser","Microsoft Edge"]{
-  let base=home.appendingPathComponent("Library/Application Support/"+dir)
-  if !fm.fileExists(atPath:base.path){continue}
-  let folder=base.appendingPathComponent("NativeMessagingHosts")
-  try fm.createDirectory(at:folder,withIntermediateDirectories:true)
-  try json(manifest).write(to:folder.appendingPathComponent("local.betternotifs.bridge.json"),options:.atomic)
- }
- let ext=support.appendingPathComponent("Browser Extension")
- try fm.createDirectory(at:ext,withIntermediateDirectories:true)
- for name in ["manifest.json","watch.js","worker.js"]{
-  try Data(contentsOf:Bundle.main.resourceURL!.appendingPathComponent("Browser Extension/"+name)).write(to:ext.appendingPathComponent(name),options:.atomic)
- }
- NSWorkspace.shared.activateFileViewerSelecting([ext])
-}
+let extensionID="jicphoggmiapgmhnehlhiddjllfomecn"
 func ax(_ el:AXUIElement,_ key:String)->AnyObject? {
  var value:CFTypeRef?
  AXUIElementCopyAttributeValue(el,key as CFString,&value)
@@ -194,9 +181,25 @@ final class Model: NSObject,ObservableObject{
   demoJob=true;refresh()
   DispatchQueue.main.asyncAfter(deadline:.now()+4){self.demoJob=false;self.refresh()}
  }
- @Published var mode=defaults.integer(forKey:"media"){didSet{defaults.set(mode,forKey:"media");heartbeat();if mode != 0{spotifyInitial()}else{videos.removeAll()};refresh()}}
+ @Published var mode=defaults.object(forKey:"media") as? Int ?? 1{didSet{defaults.set(mode,forKey:"media");heartbeat();if mode != 0{spotifyInitial()}else{videos.removeAll()};refresh()}}
  @Published var sound=defaults.string(forKey:"sound") ?? "Glass"{didSet{defaults.set(sound,forKey:"sound")}}
- @Published var connected=false; @Published var access=false; @Published var notice=""; @Published var browser=false
+ @Published var connected=false; @Published var access=false; @Published var notice=""; @Published var browsers=[Browser]()
+ @Published var hasSpotify=false
+ @Published var hasDesktop=false
+ @Published var hasCode=false
+ @Published var spotifyAllowed=false
+ @Published var spotifyDenied=false
+ @Published var spotifyChecking=false
+ @Published var spotifyStatus="Looking for Spotify…"
+ @Published var selectedBrowser:Browser?
+ @Published var guideNote=""
+ @Published var confirmed=Set<String>()
+ var guide:NSPanel?
+ var browserDetail:String {
+  if browsers.isEmpty{return "Install a supported Chromium browser to connect."}
+  if !confirmed.isEmpty{return browsers.filter{confirmed.contains($0.id)}.map{$0.name}.joined(separator:", ")+" connected"}
+  return "Found "+browsers.map{$0.name}.joined(separator:", ")
+ }
  var audio:NSSound?,player=Display(),videos=[String:(Display,Date)](),hover=false,scanning=false,lastAX:Int32=0
  var testMedia=false,prev:Int32=0,ticks=0,stamp=Date.distantPast
  var custom:String?{defaults.string(forKey:"custom")}
@@ -216,6 +219,7 @@ final class Model: NSObject,ObservableObject{
  }
  func heartbeat(){
   let marker=support.appendingPathComponent("media-active")
+  if isTest{return}
   if mode==0 {if fm.fileExists(atPath:marker.path){try? fm.removeItem(at:marker)};return}
   if !fm.fileExists(atPath:marker.path){try? fm.createDirectory(at:inbox,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700]);fm.createFile(atPath:marker.path,contents:nil)}
   try? fm.setAttributes([.modificationDate:Date()],ofItemAtPath:marker.path)
@@ -223,15 +227,13 @@ final class Model: NSObject,ObservableObject{
  func setup(){
   island.meter.failure={ [weak self] in self?.notice="Waveform unavailable. Check System Audio Recording permission and restart playback." }
   heartbeat()
-  connected=(try? String(contentsOf:settings,encoding:.utf8).contains("bn-bridge")) ?? false
-  browser=fm.fileExists(atPath:support.appendingPathComponent("Browser Extension/manifest.json").path)
+  prepare()
   access=AXIsProcessTrusted()
   DistributedNotificationCenter.default().addObserver(self,selector:#selector(spotify(_:)),name:NSNotification.Name("com.spotify.client.PlaybackStateChanged"),object:nil,suspensionBehavior:.deliverImmediately)
-  if mode != 0 {spotifyInitial()}
   Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){[weak self] _ in self?.tick()}
  }
  func spotifyInitial(){
-  guard !NSRunningApplication.runningApplications(withBundleIdentifier:"com.spotify.client").isEmpty else{return}
+  guard !isTest,spotifyAllowed,!NSRunningApplication.runningApplications(withBundleIdentifier:"com.spotify.client").isEmpty else{return}
   DispatchQueue.global().async{
    let script="""
    tell application id "com.spotify.client"
@@ -263,6 +265,9 @@ final class Model: NSObject,ObservableObject{
    let data=try? Data(contentsOf:f),let msg=try? JSONSerialization.jsonObject(with:data) as? [String:String],let kind=msg["kind"] else{continue}
    let pid=Int32(f.deletingPathExtension().lastPathComponent.split(separator:"-").last ?? "") ?? 0
    let browser=pid>0 ? NSRunningApplication(processIdentifier:pid)?.bundleIdentifier ?? "":""
+   if let b=browsers.sorted(by:{$0.id.count>$1.id.count}).first(where:{browser.lowercased().hasPrefix($0.id.lowercased())}) {
+    if !confirmed.contains(b.id){confirmed.insert(b.id)}
+   }
    let id=browser+(msg["id"] ?? "")
    let source=msg["id"]==nil ? "code":id
    if ["finished","idle","question","permission"].contains(kind){jobs[source]=nil}
@@ -294,12 +299,12 @@ final class Model: NSObject,ObservableObject{
     DispatchQueue.main.async{self.codexBusy=busy;self.checking=false}
    }
   }
-  if ticks%50==0{heartbeat();if mode != 0 {spotifyInitial()}}
+  if ticks%50==0{heartbeat();if hasSpotify {checkSpotify(false)}}
   if ticks%20==0{
    if access != AXIsProcessTrusted(){access=AXIsProcessTrusted()}
    if NSRunningApplication.runningApplications(withBundleIdentifier:"com.spotify.client").isEmpty{player=Display()}
   }
-  if ticks%8==0 && access && !scanning {
+  if ticks%8==0 && access && !scanning && !isTest {
    scanning=true
    DispatchQueue.global(qos:.utility).async{
     let e=desktop()
@@ -351,13 +356,13 @@ struct SettingsView:View{
    Image(systemName:symbol).font(.system(size:16,weight:.medium)).frame(width:34,height:34).background(Color.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:10))
    VStack(alignment:.leading,spacing:4){Text(title).font(.system(size:14,weight:.semibold));Text(detail).font(.system(size:12)).foregroundStyle(.secondary).lineLimit(2)}
    Spacer(minLength:6);controls()
-  }.padding(.horizontal,16).frame(height:70)
+  }.padding(.horizontal,16).frame(height:62)
  }
  func group<Content:View>(@ViewBuilder _ body:()->Content)->some View{
   VStack(spacing:0){body()}.background(.background,in:RoundedRectangle(cornerRadius:17)).overlay(RoundedRectangle(cornerRadius:17).stroke(.primary.opacity(0.09)))
  }
  var body:some View {
-  VStack(alignment:.leading,spacing:18){
+  VStack(alignment:.leading,spacing:14){
    HStack{
     VStack(alignment:.leading,spacing:4){Text("Better Notifs").font(.system(size:32,weight:.bold,design:.rounded));Text("Claude alerts and Now Playing").foregroundStyle(.secondary)}
     Spacer()
@@ -367,7 +372,7 @@ struct SettingsView:View{
     RoundedRectangle(cornerRadius:18).fill(LinearGradient(colors:[Color(red:0.51,green:0.18,blue:0.07),Color(red:0.91,green:0.38,blue:0.12),Color(red:1,green:0.65,blue:0.32)],startPoint:.topLeading,endPoint:.bottomTrailing))
     Flare().fill(.black).frame(width:232,height:62)
     HStack(spacing:7){Image(systemName:"checkmark").foregroundStyle(tangerine).font(.headline);Text("Claude finished.").foregroundStyle(.white).font(.system(size:13,weight:.semibold))}.padding(.top,34)
-   }.frame(height:90)
+   }.frame(height:80)
    group{
     row("speaker.wave.2","Alert sound",""){Picker("",selection:$model.sound){ForEach(sounds+["Silent"],id:\.self){Text($0).tag($0)};if let c=model.custom{Text(URL(fileURLWithPath:c).lastPathComponent).tag("Custom")}}.labelsHidden().frame(width:135);Button("Choose file…"){model.choose()};Button{model.play()}label:{Image(systemName:"play.fill")}.help("Play sound")}
     Divider().padding(.leading,63)
@@ -382,16 +387,27 @@ struct SettingsView:View{
    }
    Text("Connections").font(.system(size:17,weight:.semibold)).padding(.bottom,-6)
    group{
-    row("terminal","Claude Code",model.connected ? "Hooks installed · restart existing sessions":"Replies, questions and permission requests"){
-     Button(model.connected ? "Disconnect":"Connect"){do{try installBridge();try config(settings,enabled:!model.connected);model.connected.toggle();model.notice=""}catch{model.notice=error.localizedDescription}}
+    if model.hasSpotify {
+     row("music.note","Spotify",model.spotifyStatus){
+      if model.spotifyAllowed {Image(systemName:"checkmark.circle.fill").foregroundStyle(tangerine).font(.title2)}
+      else{Button(model.spotifyDenied ? "Open Settings":"Connect"){if model.spotifyDenied{model.openAutomation()}else{model.checkSpotify(true)}}.disabled(model.spotifyChecking)}
+     }
+     Divider().padding(.leading,63)
+    }
+    if model.hasCode {
+    row("terminal","Claude Code",model.connected ? "Connected · restart existing sessions":"Connect to receive alerts"){
+     Button(model.connected ? "Disconnect":"Connect"){model.configureCode(!model.connected)}
     }
     Divider().padding(.leading,63)
+    }
+    if model.hasDesktop {
     row("macwindow","Claude Desktop",model.access ? "Accessibility enabled · watches the main window":"Needs Accessibility to detect the Stop button"){
      if model.access{Image(systemName:"checkmark.circle.fill").foregroundStyle(tangerine).font(.title2)}else{Button("Open Settings"){_ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary);NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)}}
     }
     Divider().padding(.leading,63)
-    row("globe","Claude web & YouTube","Chrome and Chromium browsers"){
-     Button(model.browser ? "Show extension":"Set up…"){do{try browserSetup();model.browser=true;model.notice="In chrome://extensions enable Developer mode, click Load unpacked and select the highlighted folder. Reload your tabs."}catch{model.notice=error.localizedDescription}}
+    }
+    row("globe","Claude web & YouTube",model.browserDetail){
+     Button(model.confirmed.isEmpty ? "Set up browsers…":"Manage browsers…"){model.browserWizard()}.disabled(model.browsers.isEmpty)
     }
    }
    Text(model.notice.isEmpty ? "Reopen settings from the Dock or the checkmark in the menu bar.":model.notice).font(.system(size:12)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true).frame(height:36,alignment:.topLeading)
@@ -496,6 +512,14 @@ func runTests(_ model:Model){
  let test:Dict=["unrelated":true,"hooks":["Stop":[["hooks":[["type":"command","command":"echo preserved"]]]]]]
  try! json(test).write(to:url)
  try! config(url,enabled:true);try! config(url,enabled:true)
+ precondition(hooksPresent(url))
+ try! installBridge();try! stageExtension()
+ for b in Browser.all {try! register(b,at:support);try! register(b,at:support)
+  let path=support.appendingPathComponent(b.folder+"/NativeMessagingHosts/local.betternotifs.bridge.json")
+  let host=try! JSONSerialization.jsonObject(with:Data(contentsOf:path)) as! Dict
+  precondition(host["path"] as? String == bridge.path)
+ }
+ print("PASS automatic setup and repeat registration",Browser.all.count)
  let hooked=try! String(contentsOf:url,encoding:.utf8)
  precondition(hooked.components(separatedBy:"bn-bridge").count==5)
  try! config(url,enabled:false)
