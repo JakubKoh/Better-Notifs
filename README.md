@@ -17,7 +17,7 @@ Requires macOS 13 or later on Apple silicon. Live audio levels require macOS 14.
 
 ## Visibility
 
-Open Visibility beside Preview to choose when the notch stays quiet. All three options start off.
+Open Visibility beside Preview. Give priority to Claude is on by default. When both would appear, Claude’s working status takes the place of the player until the task ends. Working still follows Off, On hover or Always. Claude alerts take priority either way. The three hide options start off.
 
 - Hide Now Playing in full screen hides the player, including on hover.
 - Hide notifications in full screen suppresses Claude banners. Your chosen sound still plays. Hidden banners do not replay when you return.
@@ -33,7 +33,7 @@ YouTube tab detection needs Better Notifs extension 1.2 or newer. After updating
 - **Codex** — when Working is enabled, the app looks for task start and stop markers in recent local session files. It reads a bounded portion of changed files on this Mac. No chat text is saved by Better Notifs or uploaded. This is a working indicator only. Older sessions and changes to the log format may be missed.
 - **Spotify and browser audio** — Spotify connects automatically when already authorized. Otherwise click **Connect** and allow Spotify automation. Allow system audio recording for live levels. Audio samples stay in memory. Other tabs in the same browser may influence the meter. Artwork requests go to the corresponding image servers.
 
-When playback and a working task are both visible, the player takes priority. The companion returns when playback stops. Claude alerts take priority over both. If a YouTube tab was open during extension setup, reload it once. The overlay follows the pointer between displays and supports native full-screen Spaces. Exclusive or protected video modes may differ.
+Playback takes priority over the Codex companion. If a YouTube tab was open during extension setup, reload it once. The overlay follows the pointer between displays and supports native full-screen Spaces. Exclusive or protected video modes may differ.
 
 ## Build from source
 

@@ -42,6 +42,9 @@ struct VisibilityButton:View {
         Button {shown.toggle()} label:{Label("Visibility",systemImage:"eye")}.controlSize(.large)
         .popover(isPresented:$shown,arrowEdge:.bottom){
             VStack(alignment:.leading,spacing:15){
+                Toggle("Give priority to Claude",isOn:$model.preferClaude)
+                Text("Show Claude’s working status ahead of Now Playing. Alerts always appear first.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                Divider()
                 Text("Full screen").font(.headline)
                 Toggle("Hide Now Playing in full screen",isOn:$model.hidePlayer)
                 Toggle("Hide notifications in full screen",isOn:$model.hideAlerts)

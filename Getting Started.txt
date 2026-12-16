@@ -10,7 +10,7 @@ Choose file lets you pick a local sound. Keep that file in place. To test it, cl
 
 VISIBILITY
 
-Open Visibility beside Preview to choose when the notch stays quiet. All three options start off.
+Open Visibility beside Preview. Give priority to Claude is on by default. When both would appear, Claude’s working status takes the place of the player until the task ends. Working still follows Off, On hover or Always. Claude alerts take priority either way. The three hide options start off.
 
 - Hide Now Playing in full screen hides the player, including on hover.
 - Hide notifications in full screen suppresses Claude banners. Your chosen sound still plays. Hidden banners do not replay when you return.

@@ -172,6 +172,7 @@ struct IslandView:View{
 }
 final class Model: NSObject,ObservableObject{
  let island=Island()
+ @Published var preferClaude=defaults.object(forKey:"preferClaude") as? Bool ?? true {didSet{saveRule("preferClaude",preferClaude)}}
  @Published var hidePlayer=defaults.bool(forKey:"hidePlayerFullScreen"){didSet{saveRule("hidePlayerFullScreen",hidePlayer)}}
  @Published var hideAlerts=defaults.bool(forKey:"hideAlertsFullScreen"){didSet{saveRule("hideAlertsFullScreen",hideAlerts)}}
  @Published var hideSource=defaults.bool(forKey:"hideAtSource"){didSet{saveRule("hideAtSource",hideSource)}}
@@ -366,8 +367,7 @@ final class Model: NSObject,ObservableObject{
   let show=(testMedia || (media.kind==1 && (mode==2 || (mode==1 && hover)))) && !hidden
   jobs=jobs.filter{$0.value>Date()}
   let working=demoJob || (!testMedia && (codexBusy || !jobs.isEmpty) && (activity==2 || (activity==1 && hover)))
-  // Hover should reveal the player even while a long-running job is active.
-  if working && (!show || demoJob) {
+  if working && (!show || demoJob || (preferClaude && !jobs.isEmpty)) {
    let label=demoJob || !jobs.isEmpty ? "Claude working":"Codex working"
    media=Display(kind:5,title:label,mascot:mascot)
   }
@@ -390,6 +390,26 @@ final class Model: NSObject,ObservableObject{
   testMedia=true;refresh()
   DispatchQueue.main.asyncAfter(deadline:.now()+1.6){self.refresh(2)}
   DispatchQueue.main.asyncAfter(deadline:.now()+7.4){self.testMedia=false;self.refresh()}
+ }
+}
+struct ModeControl:View {
+ let label:String
+ @Binding var selection:Int
+ private let labels=["Off","On hover","Always"]
+ var body:some View {
+  HStack(spacing:0){
+   ForEach(0..<3,id:\.self){i in
+    Button{selection=i}label:{
+     Text(labels[i]).font(.system(size:12,weight:.medium)).lineLimit(1)
+      .foregroundStyle(selection==i ? Color.white:Color.primary)
+      .frame(width:[46,82,70][i],height:23)
+      .background(selection==i ? accent:Color.clear,in:RoundedRectangle(cornerRadius:7))
+      .contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityLabel(label+", "+labels[i])
+     .accessibilityAddTraits(selection==i ? .isSelected:[])
+   }
+  }.padding(3).background(Color.primary.opacity(0.08))
+   .clipShape(RoundedRectangle(cornerRadius:10)).fixedSize()
  }
 }
 struct SettingsView:View{
@@ -420,13 +440,13 @@ struct SettingsView:View{
    group{
     row("speaker.wave.2","Alert sound",""){Picker("",selection:$model.sound){ForEach(sounds+["Silent"],id:\.self){Text($0).tag($0)};if let c=model.custom{Text(URL(fileURLWithPath:c).lastPathComponent).tag("Custom")}}.labelsHidden().frame(width:135);Button("Choose file…"){model.choose()};Button{model.play()}label:{Image(systemName:"play.fill")}.help("Play sound")}
     Divider().padding(.leading,63)
-    row("waveform","Now Playing",model.playingVideo ? (model.mode==1 ? "YouTube playing · hover over the notch":"YouTube playing"):"Spotify and YouTube"){Picker("",selection:$model.mode){Text("Off").tag(0);Text("On hover").tag(1);Text("Always").tag(2)}.labelsHidden().pickerStyle(.segmented).frame(width:224)}
+    row("waveform","Now Playing",model.playingVideo ? (model.mode==1 ? "YouTube playing · hover over the notch":"YouTube playing"):"Spotify and YouTube"){ModeControl(label:"Now Playing",selection:$model.mode)}
    }
    group{
     row("ellipsis","Working","Claude and Codex"){
      Picker("",selection:$model.mascot){ForEach(["Goose","Duck","Frog"],id:\.self){Text($0).tag($0)}}.labelsHidden().frame(width:84)
      Button{model.demoActivity()}label:{Image(systemName:"play.fill")}.help("Preview working animation")
-     Picker("",selection:$model.activity){Text("Off").tag(0);Text("On hover").tag(1);Text("Always").tag(2)}.labelsHidden().pickerStyle(.segmented).frame(width:193)
+     ModeControl(label:"Working",selection:$model.activity)
     }
    }
    Text("Connections").font(.system(size:17,weight:.semibold)).padding(.bottom,-6)
@@ -532,6 +552,13 @@ class App:NSObject,NSApplicationDelegate{
    window.performClose(nil)
    menu.performActionForItem(at:0)
    precondition(window.isVisible)
+   window.setContentSize(window.contentMinSize)
+   host.layoutSubtreeIfNeeded()
+   precondition(host.bounds.width==620)
+   if let rep=host.bitmapImageRepForCachingDisplay(in:host.bounds) {
+    host.cacheDisplay(in:host.bounds,to:rep)
+    try? rep.representation(using:.png,properties:[:])?.write(to:support.appendingPathComponent("settings.png"))
+   }
    print("PASS Dock and menu bar reopen settings")
    if let trigger=ProcessInfo.processInfo.environment["BN_TRIGGER"]{
     Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){timer in
@@ -576,6 +603,11 @@ func runTests(_ model:Model){
  precondition(!r.hidesMedia(fullScreen:false,spotify:false,app:"Dia",browser:"Dia",youtubeActive:false))
  precondition(!r.hidesMedia(fullScreen:false,spotify:false,app:"Other",browser:"Dia",youtubeActive:true))
  print("PASS Spotify foreground and YouTube tab switching")
+ for choice in 0...2 {
+  let view=NSHostingView(rootView:ModeControl(label:"Working",selection:.constant(choice)))
+  precondition(view.fittingSize==NSSize(width:204,height:29))
+ }
+ print("PASS fixed control bounds for Off, On hover and Always")
  let p=model.island.panel
  func check(_ t:Double,_ k:Int32){
   DispatchQueue.main.asyncAfter(deadline:.now()+t){
@@ -625,6 +657,17 @@ func runTests(_ model:Model){
   model.videos["test"]=(Display(kind:1,title:"Playback",preview:true),Date())
   model.refresh()
   if originalMode != 0 {precondition(model.island.target.kind==1)}
+  if originalMode != 0 && originalActivity != 0 {
+   model.jobs["code"]=Date().addingTimeInterval(30)
+   model.preferClaude=true
+   precondition(model.island.target.title=="Claude working")
+   model.preferClaude=false
+   precondition(model.island.target.kind==1)
+   model.preferClaude=true
+   model.jobs.removeAll();model.refresh()
+   precondition(model.island.target.kind==1)
+   print("PASS Claude priority, override and playback restoration")
+  }
   model.videos.removeAll();model.refresh()
   if originalActivity != 0 {precondition(model.island.target.kind==5)}
   model.hover=false;model.codexBusy=false
