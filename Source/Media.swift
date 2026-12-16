@@ -125,7 +125,9 @@ struct Cover:View{
    image=nil;palette=[.white,.gray]
    if d.preview{palette=artworkColors(NSApp.applicationIconImage);return}
    guard let u=URL(string:d.art),u.scheme=="https",let host=u.host,["i.scdn.co","i.ytimg.com","img.youtube.com","i1.sndcdn.com","lh3.googleusercontent.com","yt3.ggpht.com"].contains(host) else{return}
-   if let (bytes,_)=try? await URLSession.shared.data(from:u),!Task.isCancelled,bytes.count<8_000_000{image=NSImage(data:bytes);if let image {palette=artworkColors(image)}}
+   if let (bytes,_)=try? await URLSession.shared.data(from:u),!Task.isCancelled,bytes.count<8_000_000{image=NSImage(data:bytes);if let image {palette=artworkColors(image)
+    if CommandLine.arguments.contains("--verify-youtube") && !d.spotify {print("PASS YouTube artwork decoded");fflush(stdout)}
+   }}
   }
  }
 }

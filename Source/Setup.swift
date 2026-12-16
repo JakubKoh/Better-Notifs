@@ -206,7 +206,7 @@ struct BrowserGuide:View{
             Text("1. Turn on Developer mode.\n2. Drag the folder below onto the extensions page.\n3. Refresh your Claude and YouTube tabs.").lineSpacing(3).fixedSize(horizontal:false,vertical:true)
             HStack{
                 Label("Drag this folder",systemImage:"folder.fill").fontWeight(.semibold).foregroundStyle(accent).padding(10).background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:9))
-                    .onDrag{NSItemProvider(object:extensionDir as NSURL)}
+                    .overlay(FolderDragView())
                 Spacer()
                 Button("Show in Finder"){NSWorkspace.shared.activateFileViewerSelecting([extensionDir])}
             }
@@ -218,4 +218,21 @@ struct BrowserGuide:View{
         }.padding(18).frame(width:395,alignment:.topLeading)
     }
     func copy(_ text:String){NSPasteboard.general.clearContents();NSPasteboard.general.setString(text,forType:.string)}
+}
+
+// Pass a file URL directly. SwiftUI's file provider can copy the extension into
+// a disposable drag cache, leaving Chromium attached to an outdated copy.
+struct FolderDragView:NSViewRepresentable {
+    func makeNSView(context:Context)->FolderSource {FolderSource()}
+    func updateNSView(_ view:FolderSource,context:Context){}
+}
+final class FolderSource:NSView,NSDraggingSource {
+    override func mouseDown(with event:NSEvent) {}
+    override func mouseDragged(with event:NSEvent){
+        let item=NSDraggingItem(pasteboardWriter:extensionDir as NSURL)
+        let point=convert(event.locationInWindow,from:nil)
+        item.setDraggingFrame(NSRect(x:point.x-16,y:point.y-16,width:32,height:32),contents:NSWorkspace.shared.icon(forFile:extensionDir.path))
+        beginDraggingSession(with:[item],event:event,source:self)
+    }
+    func draggingSession(_ session:NSDraggingSession,sourceOperationMaskFor context:NSDraggingContext)->NSDragOperation{.copy}
 }

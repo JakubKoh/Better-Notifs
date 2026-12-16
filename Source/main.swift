@@ -172,6 +172,9 @@ struct IslandView:View{
 }
 final class Model: NSObject,ObservableObject{
  let island=Island()
+ @Published var playingVideo=false
+ let verifyVideo=CommandLine.arguments.contains("--verify-youtube")
+ var reportedVideo=false
  @Published var activity=defaults.object(forKey:"activity") as? Int ?? 1 {didSet{defaults.set(activity,forKey:"activity");refresh()}}
  @Published var mascot=defaults.string(forKey:"mascot") ?? "Goose" {didSet{defaults.set(mascot,forKey:"mascot");refresh()}}
  var jobs=[String:Date](),codexBusy=false,checking=false,demoJob=false
@@ -317,17 +320,31 @@ final class Model: NSObject,ObservableObject{
     }
    }
   }
+  if verifyVideo && !videos.isEmpty {hover=true}
   refresh()
+  if verifyVideo && ticks%10==0 {
+   let d=island.content
+   if island.panel.isVisible && island.open && island.visible && d.kind==1 && !d.spotify && !videos.isEmpty {
+    if !reportedVideo {
+     print("PASS live YouTube panel",d.browser,"title",!d.title.isEmpty,"channel",!d.detail.isEmpty,"thumbnail",!d.art.isEmpty,"working",codexBusy || !jobs.isEmpty)
+     fflush(stdout);reportedVideo=true
+    }
+   }else if reportedVideo && videos.isEmpty && (island.target.kind != 1 || island.target.spotify){
+    print("PASS live YouTube dismissal");fflush(stdout);reportedVideo=false
+   }
+  }
  }
  func refresh(_ e:Int32=0){
   videos=videos.filter{$0.value.1.timeIntervalSinceNow > -9}
+  if playingVideo != !videos.isEmpty {playingVideo = !videos.isEmpty}
   var media=player
   if let v=videos.values.max(by:{$0.1<$1.1}),player.kind==0 || v.1>stamp {media=v.0}
   if testMedia{media=Display(kind:1,title:"Night Walk",detail:"Preview",spotify:true,preview:true)}
   let show=testMedia || (media.kind==1 && (mode==2 || (mode==1 && hover)))
   jobs=jobs.filter{$0.value>Date()}
   let working=demoJob || (!testMedia && (codexBusy || !jobs.isEmpty) && (activity==2 || (activity==1 && hover)))
-  if working {
+  // Hover should reveal the player even while a long-running job is active.
+  if working && (!show || demoJob) {
    let label=demoJob || !jobs.isEmpty ? "Claude working":"Codex working"
    media=Display(kind:5,title:label,mascot:mascot)
   }
@@ -376,7 +393,7 @@ struct SettingsView:View{
    group{
     row("speaker.wave.2","Alert sound",""){Picker("",selection:$model.sound){ForEach(sounds+["Silent"],id:\.self){Text($0).tag($0)};if let c=model.custom{Text(URL(fileURLWithPath:c).lastPathComponent).tag("Custom")}}.labelsHidden().frame(width:135);Button("Choose file…"){model.choose()};Button{model.play()}label:{Image(systemName:"play.fill")}.help("Play sound")}
     Divider().padding(.leading,63)
-    row("waveform","Now Playing","Spotify and YouTube"){Picker("",selection:$model.mode){Text("Off").tag(0);Text("On hover").tag(1);Text("Always").tag(2)}.labelsHidden().pickerStyle(.segmented).frame(width:224)}
+    row("waveform","Now Playing",model.playingVideo ? (model.mode==1 ? "YouTube playing · hover over the notch":"YouTube playing"):"Spotify and YouTube"){Picker("",selection:$model.mode){Text("Off").tag(0);Text("On hover").tag(1);Text("Always").tag(2)}.labelsHidden().pickerStyle(.segmented).frame(width:224)}
    }
    group{
     row("ellipsis","Working","Claude and Codex"){
@@ -551,6 +568,15 @@ func runTests(_ model:Model){
  model.demo();check(1,1);check(2.8,2);check(6.6,1)
  DispatchQueue.main.asyncAfter(deadline:.now()+8.1){
   precondition(!p.isVisible);print("PASS dismissal and sound start")
+  let originalMode=model.mode,originalActivity=model.activity
+  model.hover=true;model.codexBusy=true
+  model.videos["test"]=(Display(kind:1,title:"Playback",preview:true),Date())
+  model.refresh()
+  if originalMode != 0 {precondition(model.island.target.kind==1)}
+  model.videos.removeAll();model.refresh()
+  if originalActivity != 0 {precondition(model.island.target.kind==5)}
+  model.hover=false;model.codexBusy=false
+  print("PASS playback priority and working indicator restoration")
   model.demoActivity()
   DispatchQueue.main.asyncAfter(deadline:.now()+0.8){
    precondition(model.island.content.kind==5 && model.island.open)
