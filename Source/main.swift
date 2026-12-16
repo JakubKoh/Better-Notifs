@@ -390,7 +390,7 @@ struct SettingsView:View{
      Button(model.browser ? "Show extension":"Set up…"){do{try browserSetup();model.browser=true;model.notice="In chrome://extensions enable Developer mode, click Load unpacked and select the highlighted folder. Reload your tabs."}catch{model.notice=error.localizedDescription}}
     }
    }
-   Text(model.notice.isEmpty ? "Close this window to keep Better Notifs running in the menu bar.":model.notice).font(.system(size:12)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true).frame(height:36,alignment:.topLeading)
+   Text(model.notice.isEmpty ? "Reopen settings from the Dock or the checkmark in the menu bar.":model.notice).font(.system(size:12)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true).frame(height:36,alignment:.topLeading)
   }.padding(.horizontal,26).padding(.top,14).padding(.bottom,10).frame(minWidth:620,idealWidth:640,maxWidth:800).frame(maxWidth:.infinity,maxHeight:.infinity).background(Color(nsColor:.windowBackgroundColor))
  }
 }
@@ -399,10 +399,36 @@ class App:NSObject,NSApplicationDelegate{
  func applicationDidFinishLaunching(_ n:Notification){
   model=Model();model.setup()
   item=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
-  item.button?.image=NSImage(systemSymbolName:"rectangle.topthird.inset.filled",accessibilityDescription:"Better Notifs")
+  let icon=NSImage(size:NSSize(width:18,height:18),flipped:false){ _ in
+   NSColor.black.setFill()
+   NSBezierPath(roundedRect:NSRect(x:0.5,y:0.5,width:17,height:17),xRadius:5,yRadius:5).fill()
+   NSGraphicsContext.current?.cgContext.setBlendMode(.clear)
+   let path=NSBezierPath()
+   path.move(to:NSPoint(x:4.7,y:9.1));path.line(to:NSPoint(x:7.7,y:6.1));path.line(to:NSPoint(x:13.3,y:12.1))
+   path.lineWidth=2.1;path.lineCapStyle = .round;path.lineJoinStyle = .round;path.stroke()
+   return true
+  }
+  icon.isTemplate=true;icon.accessibilityDescription="Better Notifs"
+  item.button?.image=icon
+  item.button?.toolTip="Better Notifs"
+  item.button?.setAccessibilityLabel("Better Notifs")
+  item.isVisible=true
   let menu=NSMenu()
   for (label,sel,key) in [("Open Better Notifs",#selector(show),","),("Preview alert",#selector(preview),""),("Quit Better Notifs",#selector(quit),"q")]{let it=menu.addItem(withTitle:label,action:sel,keyEquivalent:key);it.target=self}
   item.menu=menu
+  let bar=NSMenu()
+  let applicationMenu=NSMenu(title:"Better Notifs")
+  bar.addItem(withTitle:"",action:nil,keyEquivalent:"").submenu=applicationMenu
+  applicationMenu.addItem(withTitle:"Settings…",action:#selector(show),keyEquivalent:",").target=self
+  applicationMenu.addItem(.separator())
+  applicationMenu.addItem(withTitle:"Hide Better Notifs",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
+  applicationMenu.addItem(withTitle:"Quit Better Notifs",action:#selector(quit),keyEquivalent:"q").target=self
+  let windows=NSMenu(title:"Window")
+  bar.addItem(withTitle:"",action:nil,keyEquivalent:"").submenu=windows
+  windows.addItem(withTitle:"Minimize",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
+  windows.addItem(withTitle:"Close",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
+  NSApp.mainMenu=bar
+  NSApp.windowsMenu=windows
   window=NSWindow(contentRect:.zero,styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
   window.title="Better Notifs";window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true;window.isReleasedWhenClosed=false
   let host=NSHostingView(rootView:SettingsView(model:model));window.contentView=host;window.collectionBehavior=[.fullScreenPrimary];window.contentMinSize=NSSize(width:620,height:762);window.setContentSize(NSSize(width:640,height:778));window.center()
@@ -413,6 +439,15 @@ class App:NSObject,NSApplicationDelegate{
   NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){[weak self] _ in self?.model.island.position()}
   if CommandLine.arguments.contains("--demo"){model.demo()}
   if ProcessInfo.processInfo.environment["BN_TEST_ROOT"] != nil {
+   precondition(NSApp.activationPolicy() == .regular && item.isVisible && item.button?.image != nil)
+   window.performClose(nil)
+   precondition(!window.isVisible && item.isVisible)
+   _=applicationShouldHandleReopen(NSApp,hasVisibleWindows:false)
+   precondition(window.isVisible)
+   window.performClose(nil)
+   menu.performActionForItem(at:0)
+   precondition(window.isVisible)
+   print("PASS Dock and menu bar reopen settings")
    if let trigger=ProcessInfo.processInfo.environment["BN_TRIGGER"]{
     Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){timer in
      if fm.fileExists(atPath:trigger){timer.invalidate();runTests(self.model)}
@@ -421,7 +456,12 @@ class App:NSObject,NSApplicationDelegate{
   }
  }
  func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{show();return true}
- @objc func show(){NSApp.activate(ignoringOtherApps:true);window.makeKeyAndOrderFront(nil)}
+ func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{false}
+ @objc func show(){
+  NSApp.activate(ignoringOtherApps:true)
+  if window.isMiniaturized {window.deminiaturize(nil)}
+  window.makeKeyAndOrderFront(nil)
+ }
  @objc func preview(){model.demo()}
  @objc func quit(){NSApp.terminate(nil)}
 }
@@ -478,4 +518,4 @@ func tryEqual(_ url:URL,_ expected:Dict)->Bool{
 }
 let app=NSApplication.shared
 let delegate=App()
-app.delegate=delegate;app.setActivationPolicy(.accessory);app.run()
+app.delegate=delegate;app.setActivationPolicy(.regular);app.run()

@@ -1,6 +1,6 @@
 BETTER NOTIFS    /    Apple silicon
 
-Open Better Notifs.app. Preview plays a quiet sample, shows a sample player, then displays “Claude finished.” with your chosen sound. Closing the window keeps the app running. Use the menu bar icon to reopen or quit it. Open the app again after logging in.
+Open Better Notifs.app. Preview plays a quiet sample, shows a sample player, then displays “Claude finished.” with your chosen sound. Closing the window keeps the app running in the Dock and menu bar. Click the Dock icon or choose Open Better Notifs from the menu bar checkmark to reopen settings. Press Command-Q to quit. Open the app again after logging in.
 
 Use the green macOS window button for full screen. The notch stays compact.
 
