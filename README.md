@@ -13,7 +13,7 @@ Requires macOS 13 or later on Apple silicon. Live audio levels require macOS 14.
 1. Unzip the app, move it to Applications and open it. Click **Preview** to try an alert. Pick a built-in sound or choose a local audio file.
 2. **Working** defaults to **On hover** with the goose. Choose **Always** for continuous visibility while a task is running. Use the small play button to try a companion.
 3. **Now Playing** starts off. Choose **On hover** or **Always** for artwork, title, artist or channel, and audio levels that pick up colors from the artwork.
-4. **Maximize** expands the notch. **Restore** returns it to its original width. Closing settings leaves the app running in the menu bar.
+4. Use the green macOS window button for full screen. Closing settings leaves the app running in the menu bar.
 
 ## Connections and privacy
 

@@ -115,13 +115,7 @@ struct Display:Equatable{
 final class Island:ObservableObject{
  @Published var open=false; @Published var visible=false; @Published var content=Display()
  @Published var notch:CGFloat=38; @Published var width:CGFloat=205
- @Published var large=defaults.bool(forKey:"large")
- var shownWidth:CGFloat {large ? max(width,382):width}
- var extra:CGFloat {large ? 72:46}
- func resize(){
-  withAnimation(.easeInOut(duration:0.23)){large.toggle()}
-  if ProcessInfo.processInfo.environment["BN_TEST_ROOT"]==nil {defaults.set(large,forKey:"large")}
- }
+ let extra:CGFloat=46
  let meter=Meter()
  var target=Display(), serial=0
  let panel=NSPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
@@ -172,16 +166,16 @@ struct IslandView:View{
  var body:some View{
   let d=state.content
   ZStack(alignment:.top){
-   Flare().fill(.black).frame(width:state.open ? state.shownWidth:state.width,height:state.open ? state.notch+(d.kind==1 || d.kind==5 ? state.extra:34):max(12,state.notch))
+   Flare().fill(.black).frame(width:state.width,height:state.open ? state.notch+(d.kind==1 || d.kind==5 ? state.extra:34):max(12,state.notch))
    HStack(spacing:7){
-    if d.kind==5 {Companion(name:d.mascot).frame(width:state.large ? 54:34,height:state.large ? 54:34)}else if d.kind==1 {Cover(d:d,palette:$palette).scaleEffect(state.large ? 1.4:1).padding(.horizontal,state.large ? 10:0)}else{Image(systemName:d.icon).font(.system(size:12,weight:.bold)).foregroundStyle(d.color)}
+    if d.kind==5 {Companion(name:d.mascot).frame(width:34,height:34)}else if d.kind==1 {Cover(d:d,palette:$palette)}else{Image(systemName:d.icon).font(.system(size:12,weight:.bold)).foregroundStyle(d.color)}
     VStack(alignment:.leading,spacing:1){
-     Text(d.title).font(.system(size:state.large ? 16:13,weight:.semibold)).foregroundStyle(.white).minimumScaleFactor(d.kind==1 ? 1:0.74)
-     if !d.detail.isEmpty{Text(d.detail).font(.system(size:state.large ? 13:11)).foregroundStyle(.white.opacity(0.66))}
-    }.lineLimit(state.large && d.kind==1 ? 2:1)
+     Text(d.title).font(.system(size:13,weight:.semibold)).foregroundStyle(.white).minimumScaleFactor(d.kind==1 ? 1:0.74)
+     if !d.detail.isEmpty{Text(d.detail).font(.system(size:11)).foregroundStyle(.white.opacity(0.66))}
+    }.lineLimit(1)
     if d.kind==5 {WorkingDots()}
     if d.kind==1 {Spacer(minLength:0);Waves(meter:state.meter,colors:palette)}
-   }.padding(.horizontal,21).frame(width:state.shownWidth,height:d.kind==1 || d.kind==5 ? state.extra-6:28).padding(.top,state.notch).opacity(state.visible ? 1:0)
+   }.padding(.horizontal,21).frame(width:state.width,height:d.kind==1 || d.kind==5 ? state.extra-6:28).padding(.top,state.notch).opacity(state.visible ? 1:0)
   }.frame(width:500,height:140,alignment:.top)
  }
 }
@@ -286,7 +280,7 @@ final class Model: NSObject,ObservableObject{
   if let s=island.screen{
    if island.panel.frame.midX != s.frame.midX || island.panel.frame.maxY != s.frame.maxY {island.restore()}
    let p=NSEvent.mouseLocation
-   hover=abs(p.x-s.frame.midX)<((hover ? island.shownWidth:island.width)/2) && p.y<=s.frame.maxY && p.y>s.frame.maxY-(hover ? island.notch+island.extra:max(12,island.notch))
+   hover=abs(p.x-s.frame.midX)<(island.width/2) && p.y<=s.frame.maxY && p.y>s.frame.maxY-(hover ? island.notch+island.extra:max(12,island.notch))
   }
   if ticks%3==0{consume()}
   if ticks%15==1 && !checking && activity != 0 && !isTest {
@@ -346,13 +340,6 @@ final class Model: NSObject,ObservableObject{
   DispatchQueue.main.asyncAfter(deadline:.now()+7.4){self.testMedia=false;self.refresh()}
  }
 }
-struct MaximizeControl:View{
- @ObservedObject var island:Island
- var body:some View {
-  Button{island.resize()}label:{Label(island.large ? "Restore":"Maximize",systemImage:island.large ? "arrow.down.right.and.arrow.up.left":"arrow.up.left.and.arrow.down.right")}
-   .help("Change notch size")
- }
-}
 struct SettingsView:View{
  @ObservedObject var model:Model
  func row<Content:View>(_ symbol:String,_ title:String,_ detail:String,@ViewBuilder controls:()->Content)->some View {
@@ -370,7 +357,6 @@ struct SettingsView:View{
    HStack{
     VStack(alignment:.leading,spacing:4){Text("Better Notifs").font(.system(size:32,weight:.bold,design:.rounded));Text("Claude alerts and Now Playing").foregroundStyle(.secondary)}
     Spacer()
-    MaximizeControl(island:model.island)
     Button{model.demo()}label:{Label("Preview",systemImage:"play.fill").padding(.horizontal,6)}.controlSize(.large).buttonStyle(.borderedProminent).tint(accent)
    }
    ZStack(alignment:.top){
@@ -415,7 +401,7 @@ class App:NSObject,NSApplicationDelegate{
   item=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
   item.button?.image=NSImage(systemSymbolName:"rectangle.topthird.inset.filled",accessibilityDescription:"Better Notifs")
   let menu=NSMenu()
-  for (label,sel,key) in [("Open Better Notifs",#selector(show),","),("Maximize / Restore Notch",#selector(resizeNotch),""),("Preview alert",#selector(preview),""),("Quit Better Notifs",#selector(quit),"q")]{let it=menu.addItem(withTitle:label,action:sel,keyEquivalent:key);it.target=self}
+  for (label,sel,key) in [("Open Better Notifs",#selector(show),","),("Preview alert",#selector(preview),""),("Quit Better Notifs",#selector(quit),"q")]{let it=menu.addItem(withTitle:label,action:sel,keyEquivalent:key);it.target=self}
   item.menu=menu
   window=NSWindow(contentRect:.zero,styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
   window.title="Better Notifs";window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true;window.isReleasedWhenClosed=false
@@ -436,7 +422,6 @@ class App:NSObject,NSApplicationDelegate{
  }
  func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{show();return true}
  @objc func show(){NSApp.activate(ignoringOtherApps:true);window.makeKeyAndOrderFront(nil)}
- @objc func resizeNotch(){model.island.resize()}
  @objc func preview(){model.demo()}
  @objc func quit(){NSApp.terminate(nil)}
 }
@@ -464,15 +449,11 @@ func runTests(_ model:Model){
    let y=Int((model.island.notch+5)*CGFloat(rep.pixelsHigh)/v.bounds.height)
    let black=(0..<rep.pixelsWide).filter{(rep.colorAt(x:$0,y:y)?.alphaComponent ?? 0)>0.9}
    let rendered=CGFloat(black.count)*v.bounds.width/CGFloat(rep.pixelsWide)
-   precondition(abs(rendered-(model.island.shownWidth-20))<3)
+   precondition(abs(rendered-(model.island.width-20))<3)
    print("PASS panel",k,"width",rendered,"pt")
   }
  }
- model.island.large=false
  model.demo();check(1,1);check(2.8,2);check(6.6,1)
- DispatchQueue.main.asyncAfter(deadline:.now()+3.4){model.island.resize()}
- check(4.4,2)
- DispatchQueue.main.asyncAfter(deadline:.now()+4.9){model.island.resize()}
  DispatchQueue.main.asyncAfter(deadline:.now()+8.1){
   precondition(!p.isVisible);print("PASS dismissal and sound start")
   model.demoActivity()

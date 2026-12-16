@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 out="../Better Notifs.app/Contents"
 mkdir -p "$out/MacOS" "$out/Resources"
 cp Info.plist "$out/"
+cp ../LICENSE "$out/Resources/"
 cp -R "../Browser Extension" "$out/Resources/"
 cp -R Animations "$out/Resources/"
 export MACOSX_DEPLOYMENT_TARGET=13.0

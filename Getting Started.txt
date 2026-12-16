@@ -2,7 +2,7 @@ BETTER NOTIFS    /    Apple silicon
 
 Open Better Notifs.app. Preview plays a quiet sample, shows a sample player, then displays “Claude finished.” with your chosen sound. Closing the window keeps the app running. Use the menu bar icon to reopen or quit it. Open the app again after logging in.
 
-Maximize expands the notch. Restore returns it to compact mode. The settings window also supports native full screen.
+Use the green macOS window button for full screen. The notch stays compact.
 
 Working defaults to On hover. Pick Goose, Duck or Frog, then use the play button to preview it. Always keeps the companion visible during detected tasks. Off stops Codex session checks. Claude activity uses the connections below. Codex activity uses local task markers in recent session files. No prompts are sent to a server by Better Notifs.
 
