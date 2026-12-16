@@ -20,6 +20,14 @@ var hits=0
 NotificationCenter.default.addObserver(forName:NSWindow.didEnterFullScreenNotification,object:w,queue:.main){_ in
  print("Fullscreen entered",w.styleMask.contains(.fullScreen),w.frame)
  try! Data().write(to:flag)
+ // Start timing after the child has finished setup and started playback.
+ Timer.scheduledTimer(withTimeInterval:0.02,repeats:true){timer in
+  guard FileManager.default.fileExists(atPath:flag.path+".ready") else{return}
+  timer.invalidate()
+  sampleOverlay()
+ }
+}
+func sampleOverlay(){
  for t in [0.9,1.52,2.7,3.7,4.9,6.9]{
   DispatchQueue.main.asyncAfter(deadline:.now()+t){
    let list=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as! [[String:Any]]
@@ -33,5 +41,5 @@ NotificationCenter.default.addObserver(forName:NSWindow.didEnterFullScreenNotifi
 }
 DispatchQueue.main.asyncAfter(deadline:.now()+2){app.activate(ignoringOtherApps:true);w.makeKeyAndOrderFront(nil)}
 DispatchQueue.main.asyncAfter(deadline:.now()+2.5){w.toggleFullScreen(nil)}
-DispatchQueue.main.asyncAfter(deadline:.now()+14){print("Overlay checks passed",hits);if hits != 6 || proc.isRunning || proc.terminationStatus != 0 {exit(1)};app.terminate(nil)}
+DispatchQueue.main.asyncAfter(deadline:.now()+16){print("Overlay checks passed",hits);if hits != 6 || proc.isRunning || proc.terminationStatus != 0 {exit(1)};app.terminate(nil)}
 app.run()
