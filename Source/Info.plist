@@ -5,8 +5,8 @@
 <key>CFBundleIconFile</key><string>Tangerine</string>
 <key>CFBundleName</key><string>Better Notifs</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.3.0</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>1.4.0</string>
+<key>CFBundleVersion</key><string>8</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSAudioCaptureUsageDescription</key><string>Better Notifs measures Spotify or browser audio levels for the live waveform. Audio is never saved or sent.</string>
 <key>NSAppleEventsUsageDescription</key><string>Better Notifs can read Spotify track details or open the extensions page in the browser you select.</string>

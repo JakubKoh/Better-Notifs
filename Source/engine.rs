@@ -15,6 +15,12 @@ fn main()->io::Result<()> {
         io::copy(&mut input,&mut io::sink())?;
         format!(r#"{{"kind":"{}"}}"#,arg).into_bytes()
     };
+    if browser {
+        if let Some(key)=std::str::from_utf8(&bytes).ok().and_then(|v|v.strip_prefix("\"controls-")).and_then(|v|v.strip_suffix('"')){
+            drop(input);
+            return controls(key)
+        }
+    }
     if browser && bytes.windows(9).any(|s|s==b"\"youtube\"") {
         let age=fs::metadata(dir.parent().unwrap().join("media-active")).and_then(|m|m.modified()).ok().and_then(|t|t.elapsed().ok());
         if !age.is_some_and(|d|d.as_secs()<15){io::stdout().write_all(b"\x02\0\0\0{}")?;return Ok(())}
@@ -69,4 +75,33 @@ pub extern "C" fn bn_level()->f32{f32::from_bits(LEVEL.swap(0,Ordering::Relaxed)
  let x=[0.25f32,-0.25,0.25,-0.25];
  unsafe{bn_samples(x.as_ptr(),x.len())}
  assert_eq!(bn_level(),0.25);assert_eq!(bn_level(),0.);
+}
+use std::os::unix::net::UnixDatagram;
+fn channel_path(key:&str)->Option<std::path::PathBuf>{
+    if key.len()!=16 || !key.bytes().all(|b|b.is_ascii_hexdigit()){return None}
+    Some(std::path::PathBuf::from(env::var_os("HOME")?).join("Library/Application Support/Better Notifs/Inbox").join(key))
+}
+// Only the selected tab gets the command. No network listener or tab permissions.
+#[no_mangle]
+pub unsafe extern "C" fn bn_control(key:*const std::os::raw::c_char,action:u8)->bool{
+    if key.is_null() || action>2{return false}
+    let Some(path)=std::ffi::CStr::from_ptr(key).to_str().ok().and_then(channel_path) else{return false};
+    UnixDatagram::unbound().and_then(|s|{s.set_nonblocking(true)?;s.send_to(&[action],path)}).is_ok()
+}
+fn controls(key:&str)->io::Result<()>{
+    let Some(path)=channel_path(key) else{return Ok(())};
+    let socket=UnixDatagram::bind(&path)?;
+    // Chromium closes stdin when the content script disconnects.
+    let reader=socket.try_clone()?;
+    std::thread::spawn(move || {
+        let mut out=io::stdout().lock();
+        let mut buf=[0;2];
+        while let Ok(n)=reader.recv(&mut buf){
+            if n!=1 || buf[0]>2{continue}
+            if out.write_all(&[1,0,0,0,b'0'+buf[0]]).and_then(|_|out.flush()).is_err(){break}
+        }
+    });
+    let _=io::copy(&mut io::stdin().lock(),&mut io::sink());
+    let _=fs::remove_file(path);
+    Ok(())
 }

@@ -23,7 +23,9 @@ Open Visibility beside Preview. Give priority to Claude is on by default. When b
 - Hide notifications in full screen suppresses Claude banners. Your chosen sound still plays. Hidden banners do not replay when you return.
 - Hide Now Playing in YouTube or Spotify hides the player when the corresponding YouTube tab or Spotify app is in front. Switching to another tab or app restores your usual display mode.
 
-YouTube tab detection needs Better Notifs extension 1.2 or newer. After updating the app, reload the extension on the browser’s extensions page, then refresh open YouTube tabs. If your browser loaded a temporary copy, use Set up browsers to load the current folder. No additional browser permissions are needed.
+Hover over the player to pause or resume. Spotify’s side buttons go to the previous or next track. YouTube’s jump back or forward five seconds. The orange line shows video progress. Live streams without a known duration only show playback controls. Only the button row accepts clicks.
+
+YouTube controls need Better Notifs extension 1.3 or newer. After updating the app, reload the extension on the browser’s extensions page, then refresh open YouTube tabs. If your browser loaded a temporary copy, use Set up browsers to load the current folder. No additional browser permissions are needed.
 
 ## Connections and privacy
 

@@ -96,13 +96,62 @@ struct Flare:Shape{
 }
 struct Display:Equatable{
  var kind:Int32=0,title="",detail="",spotify=false,art="",browser="",preview=false,mascot="Goose"
+ var channel="",paused=false,position=0.0,duration=0.0,rate=1.0,sample=Date.distantPast
+ var controllable:Bool {kind==1 && !preview && (spotify || !channel.isEmpty)}
  var icon:String {switch kind{case 1:return spotify ? "waveform":"play.fill";case 2:return "checkmark";case 3:return "questionmark";default:return "hand.raised.fill"}}
  var color:Color {kind==1 ? (spotify ? tangerine:.red) : kind==2 ? tangerine:.orange}
+}
+@_silgen_name("bn_control") func sendControl(_ key:UnsafePointer<CChar>,_ action:UInt8)->Bool
+
+struct Transport:View {
+ @ObservedObject var state:Island
+ let d:Display
+ var body:some View {
+  let symbols=[d.spotify ? "backward.end.fill":"gobackward.5",d.paused ? "play.fill":"pause.fill",d.spotify ? "forward.end.fill":"goforward.5"]
+  let labels=[d.spotify ? "Previous track":"Back 5 seconds",d.paused ? "Play":"Pause",d.spotify ? "Next track":"Forward 5 seconds"]
+  HStack(spacing:8){
+   ForEach(0..<3,id:\.self){i in
+    Button{state.command?(d,UInt8(i))}label:{
+     Image(systemName:symbols[i]).font(.system(size:i==1 ? 14:15,weight:.semibold))
+      .foregroundStyle(.white).frame(width:38,height:27)
+      .background(.white.opacity(i==1 ? 0.18:0.07),in:Capsule()).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityLabel(labels[i])
+     .disabled(i != 1 && !d.spotify && d.duration<=0)
+   }
+  }
+ }
+}
+struct VideoProgress:View {
+ let d:Display
+ var body:some View {
+  TimelineView(.periodic(from:.now,by:0.5)){time in
+   let seconds=d.position+(d.paused ? 0:max(0,time.date.timeIntervalSince(d.sample))*d.rate)
+   let progress=min(1,max(0,seconds/max(0.001,d.duration)))
+   GeometryReader{geo in
+    Capsule().fill(.white.opacity(0.24)).overlay(alignment:.leading){
+     Capsule().fill(tangerine).frame(width:geo.size.width*progress)
+    }
+   }.accessibilityLabel("Video progress").accessibilityValue("\(Int(progress*100)) percent")
+  }.frame(height:3)
+ }
+}
+// Let the first click reach playback controls while another app is active.
+final class IslandHost:NSHostingView<IslandView> {
+ override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
 }
 final class Island:ObservableObject{
  @Published var open=false; @Published var visible=false; @Published var content=Display()
  @Published var notch:CGFloat=38; @Published var width:CGFloat=205
- let extra:CGFloat=46
+ @Published var hovering=false
+ var command:((Display,UInt8)->Void)?
+ var controls:Bool {hovering && content.controllable}
+ var extra:CGFloat {46+(controls ? 34:0)}
+ func track(_ point:NSPoint,_ inside:Bool){
+  if hovering != inside {hovering=inside}
+  let y=panel.frame.maxY-point.y-notch
+  let active=controls && visible && open && abs(point.x-panel.frame.midX)<66 && y>=44 && y<73
+  if panel.ignoresMouseEvents==active {panel.ignoresMouseEvents = !active}
+ }
  let meter=Meter()
  var target=Display(), serial=0
  let panel=NSPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
@@ -110,7 +159,7 @@ final class Island:ObservableObject{
   panel.animationBehavior = .none;panel.alphaValue=1;panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=false;panel.ignoresMouseEvents=true
   panel.hidesOnDeactivate=false;panel.isFloatingPanel=true;panel.becomesKeyOnlyIfNeeded=true
   panel.level = .screenSaver;panel.collectionBehavior=[.canJoinAllApplications,.canJoinAllSpaces,.fullScreenAuxiliary,.stationary,.ignoresCycle]
-  panel.contentView=NSHostingView(rootView:IslandView(state:self))
+  panel.contentView=IslandHost(rootView:IslandView(state:self))
   position()
  }
  var screen:NSScreen? {
@@ -129,7 +178,8 @@ final class Island:ObservableObject{
  }
  func show(_ d:Display){
   guard target != d else{return}
-  meter.select(d)
+  meter.select(d.paused ? Display():d)
+  if !d.controllable {panel.ignoresMouseEvents=true}
   if open && target.kind==1 && d.kind==1 && target.title==d.title {target=d;content=d;return}
   target=d;serial+=1;let ticket=serial
   let reduce=NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -164,8 +214,14 @@ struct IslandView:View{
     }.lineLimit(1)
     if d.kind==5 {WorkingDots()}
     if d.kind==1 {Spacer(minLength:0);Waves(meter:state.meter,colors:palette)}
-   }.padding(.horizontal,21).frame(width:state.width,height:d.kind==1 || d.kind==5 ? state.extra-6:28).padding(.top,state.notch).opacity(state.visible ? 1:0)
-  }.frame(width:state.width,height:height,alignment:.top)
+   }.padding(.horizontal,21).frame(width:state.width,height:d.kind==1 || d.kind==5 ? 40:28).padding(.top,state.notch).opacity(state.visible ? 1:0)
+   if d.kind==1 && !d.spotify && d.duration>0 {
+    VideoProgress(d:d).padding(.horizontal,26).padding(.top,state.notch+38).opacity(state.visible ? 1:0)
+   }
+   if state.controls {
+    Transport(state:state,d:d).padding(.top,state.notch+45).opacity(state.visible ? 1:0)
+   }
+  }.frame(width:state.width,height:height,alignment:.top).animation(.easeOut(duration:0.15),value:state.controls)
    .clipShape(Flare())
    .frame(width:500,height:140,alignment:.top)
  }
@@ -244,12 +300,31 @@ final class Model: NSObject,ObservableObject{
   try? fm.setAttributes([.modificationDate:Date()],ofItemAtPath:marker.path)
  }
  func setup(){
+  island.command={ [weak self] d,action in self?.control(d,action) }
   island.meter.failure={ [weak self] in self?.notice="Waveform unavailable. Check System Audio Recording permission and restart playback." }
   heartbeat()
   prepare()
   access=AXIsProcessTrusted()
   DistributedNotificationCenter.default().addObserver(self,selector:#selector(spotify(_:)),name:NSNotification.Name("com.spotify.client.PlaybackStateChanged"),object:nil,suspensionBehavior:.deliverImmediately)
   Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){[weak self] _ in self?.tick()}
+ }
+ var pausedSpotify=false
+ func control(_ d:Display,_ action:UInt8){
+  guard action<3,d.controllable,d.channel==island.target.channel,d.spotify==island.target.spotify,island.target.kind==1 else{return}
+  if !d.spotify {
+   if !d.channel.withCString({sendControl($0,action)}) {notice="Reload Better Notifs in your browser’s extensions, then refresh YouTube."}
+   return
+  }
+  guard spotifyAllowed else{checkSpotify(true);return}
+  guard !NSRunningApplication.runningApplications(withBundleIdentifier:spotifyID).isEmpty else{return}
+  let verb=["previous track",d.paused ? "play":"pause","next track"][Int(action)]
+  let old=pausedSpotify
+  pausedSpotify=action==1 && !d.paused
+  var error:NSDictionary?
+  _=NSAppleScript(source:"tell application id \"com.spotify.client\" to "+verb)?.executeAndReturnError(&error)
+  if error != nil {pausedSpotify=old;notice="Couldn’t control Spotify. Check Automation access.";return}
+  if action==1 {player.paused=pausedSpotify;refresh()}
+  DispatchQueue.main.asyncAfter(deadline:.now()+0.35){self.spotifyInitial()}
  }
  func spotifyInitial(){
   guard !isTest,spotifyAllowed,!NSRunningApplication.runningApplications(withBundleIdentifier:"com.spotify.client").isEmpty else{return}
@@ -264,7 +339,7 @@ final class Model: NSObject,ObservableObject{
    let name=result?.atIndex(1)?.stringValue,artist=result?.atIndex(2)?.stringValue ?? ""
    let cover=result?.atIndex(3)?.stringValue ?? ""
    DispatchQueue.main.async{
-    if let name {self.player=Display(kind:1,title:name,detail:artist,spotify:true,art:cover)}else if err==nil{self.player=Display()}
+    if let name {self.pausedSpotify=false;self.player=Display(kind:1,title:name,detail:artist,spotify:true,art:cover)}else if err==nil && !self.pausedSpotify {self.player=Display()}
    }
   }
  }
@@ -272,8 +347,9 @@ final class Model: NSObject,ObservableObject{
   guard let d=n.userInfo else{return}
   DispatchQueue.main.async{
    if d["Player State"] as? String=="Playing",let t=d["Name"] as? String{
-    self.player=Display(kind:1,title:t,detail:d["Artist"] as? String ?? "",spotify:true);self.stamp=Date();if self.mode != 0 {self.spotifyInitial()}
-   }else{self.player=Display()}
+    self.pausedSpotify=false;self.player=Display(kind:1,title:t,detail:d["Artist"] as? String ?? "",spotify:true);self.stamp=Date();if self.mode != 0 {self.spotifyInitial()}
+   }else if self.pausedSpotify && d["Player State"] as? String=="Paused" {self.player.paused=true}
+   else{self.pausedSpotify=false;self.player=Display()}
   }
  }
  func consume(){
@@ -300,7 +376,13 @@ final class Model: NSObject,ObservableObject{
    case "question":refresh(3)
    case "permission":refresh(4)
    case "youtube":
-    let d=Display(kind:1,title:msg["title"] ?? "YouTube",detail:msg["artist"] ?? "",art:msg["art"] ?? "",browser:browser)
+    var d=Display(kind:1,title:msg["title"] ?? "YouTube",detail:msg["artist"] ?? "",art:msg["art"] ?? "",browser:browser)
+    func number(_ key:String)->Double {
+     guard let n=Double(msg[key] ?? ""),n.isFinite,n>=0,n<1e10 else{return 0}
+     return n
+    }
+    d.channel=msg["channel"] ?? "";d.paused=msg["paused"]=="yes"
+    d.position=number("position");d.duration=number("duration");d.rate=number("rate");d.sample=date
     videos[id]=(d,date)
    case "paused":videos[id]=nil
    default:break
@@ -314,6 +396,7 @@ final class Model: NSObject,ObservableObject{
    let p=NSEvent.mouseLocation
    hover=abs(p.x-s.frame.midX)<(island.width/2) && p.y<=s.frame.maxY && p.y>s.frame.maxY-(hover ? island.notch+island.extra:max(12,island.notch))
   }
+  island.track(NSEvent.mouseLocation,hover || (verifyVideo && !videos.isEmpty))
   if ticks%3==1 && (hidePlayer || hideAlerts || hideSource || isTest) {updateContext()}
   if ticks%3==0{consume()}
   if ticks%15==1 && !checking && activity != 0 && !isTest {
@@ -359,7 +442,8 @@ final class Model: NSObject,ObservableObject{
   videos=videos.filter{$0.value.1.timeIntervalSinceNow > -9}
   if playingVideo != !videos.isEmpty {playingVideo = !videos.isEmpty}
   var media=player
-  if let v=videos.values.max(by:{$0.1<$1.1}),player.kind==0 || v.1>stamp {media=v.0}
+  let latest=videos.values.max{a,b in a.0.paused==b.0.paused ? a.1<b.1:a.0.paused}
+  if let v=latest,player.kind==0 || (v.0.paused != player.paused ? player.paused:v.1>stamp) {media=v.0}
   if testMedia{media=Display(kind:1,title:"Night Walk",detail:"Preview",spotify:true,preview:true)}
   let rules=VisibilityRules(hidePlayer:hidePlayer,hideAlerts:hideAlerts,hideAtSource:hideSource)
   let viewing=(youtubeFocus[media.browser]?.1.timeIntervalSinceNow ?? -100) > -10
@@ -367,7 +451,9 @@ final class Model: NSObject,ObservableObject{
   let show=(testMedia || (media.kind==1 && (mode==2 || (mode==1 && hover)))) && !hidden
   jobs=jobs.filter{$0.value>Date()}
   let working=demoJob || (!testMedia && (codexBusy || !jobs.isEmpty) && (activity==2 || (activity==1 && hover)))
-  if working && (!show || demoJob || (preferClaude && !jobs.isEmpty)) {
+  // Only an eligible Claude job can take over playback. Codex stays secondary.
+  let claudeFirst=preferClaude && !jobs.isEmpty
+  if working && (!show || demoJob || claudeFirst) {
    let label=demoJob || !jobs.isEmpty ? "Claude working":"Codex working"
    media=Display(kind:5,title:label,mascot:mascot)
   }
@@ -608,6 +694,36 @@ func runTests(_ model:Model){
   precondition(view.fittingSize==NSSize(width:204,height:29))
  }
  print("PASS fixed control bounds for Off, On hover and Always")
+ let fixture=Island()
+ fixture.open=true;fixture.visible=true
+ fixture.content=Display(kind:1,title:"Night Walk",detail:"Sample clip",channel:"0123456789abcdef",paused:true,position:42,duration:100)
+ let bounds=fixture.panel.frame
+ fixture.track(NSPoint(x:bounds.midX,y:bounds.maxY-fixture.notch-55),true)
+ precondition(fixture.controls && !fixture.panel.ignoresMouseEvents)
+ fixture.panel.orderFrontRegardless()
+ DispatchQueue.main.asyncAfter(deadline:.now()+0.38){
+ let host=fixture.panel.contentView!
+ host.layoutSubtreeIfNeeded()
+ let snapshot=host.bitmapImageRepForCachingDisplay(in:host.bounds)!
+ host.cacheDisplay(in:host.bounds,to:snapshot)
+ try! snapshot.representation(using:.png,properties:[:])!.write(to:support.appendingPathComponent("controls.png"))
+ fixture.track(NSPoint(x:bounds.midX,y:bounds.maxY),false)
+ precondition(!fixture.controls && fixture.panel.ignoresMouseEvents)
+ fixture.panel.orderOut(nil)
+ let scale=CGFloat(snapshot.pixelsHigh)/host.bounds.height
+ let y=Int((fixture.notch+39.5)*scale)
+ let progress=(0..<snapshot.pixelsWide).filter { x in
+  guard let c=snapshot.colorAt(x:x,y:y)?.usingColorSpace(.sRGB) else{return false}
+  return c.alphaComponent>0.8 && c.redComponent>0.8 && c.blueComponent<0.5
+ }
+ precondition(abs(CGFloat(progress.count)/scale-(fixture.width-52)*0.42)<4)
+ print("PASS 42% progress rendered")
+ }
+ for verb in ["play","pause","previous track","next track"] where model.hasSpotify || NSWorkspace.shared.urlForApplication(withBundleIdentifier:spotifyID) != nil {
+  var error:NSDictionary?
+  precondition(NSAppleScript(source:"tell application id \"com.spotify.client\" to "+verb)?.compileAndReturnError(&error)==true)
+ }
+ print("PASS hover controls, click-through and Spotify command compilation")
  let p=model.island.panel
  func check(_ t:Double,_ k:Int32){
   DispatchQueue.main.asyncAfter(deadline:.now()+t){

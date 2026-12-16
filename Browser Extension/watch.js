@@ -31,15 +31,43 @@ if(location.hostname==="claude.ai"){
  window.addEventListener("pagehide",()=>send({kind:"paused",youtubeFocus:"no"}))
  announce()
  setInterval(()=>{if(focusState()==="yes")announce()},4000)
- function report(){
-  const v=document.querySelector("video")
-  if(v&&!v.paused&&!v.ended&&v.readyState>=2){
-   playing=true
-   const id=new URL(location.href).searchParams.get("v")||location.pathname.match(/^\/shorts\/([\w-]+)/)?.[1]
-   const art=id&&/^[\w-]{11}$/.test(id)?"https://i.ytimg.com/vi/"+id+"/mqdefault.jpg":navigator.mediaSession?.metadata?.artwork?.[0]?.src||""
-   send({kind:"youtube",youtubeFocus:focusState()==="yes"?"yes":"background",art,title:(navigator.mediaSession?.metadata?.title||document.title.replace(/ - YouTube( Music)?$/,"")).slice(0,200),artist:(navigator.mediaSession?.metadata?.artist||"").slice(0,120)})
-  }else if(playing){playing=false;send({kind:"paused"})}
+ let port,channel="",controlled,held=false,videoKey=""
+ function disconnect(){
+  const old=port
+  port=null;channel="";held=false
+  old?.disconnect()
  }
- for(const event of ["playing","pause","ended"])document.addEventListener(event,report,true)
+ function connect(v,key){
+  if(port && controlled===v && key===videoKey)return
+  disconnect()
+  controlled=v;videoKey=key
+  if(!chrome.runtime?.id)return
+  channel=crypto.randomUUID().replaceAll("-","").slice(0,16)
+  const current=port=chrome.runtime.connect({name:"controls-"+channel})
+  current.onDisconnect.addListener(()=>{if(port===current){port=null;channel=""}})
+  current.onMessage.addListener(action=>{
+   if(port!==current || v!==document.querySelector("video") || key!==videoID() || v.ended)return
+   if(action===1){
+    if(v.paused)v.play().catch(report)
+    else {held=true;v.pause()}
+   }else if((action===0||action===2) && Number.isFinite(v.duration)){
+    v.currentTime=Math.max(0,Math.min(v.duration,v.currentTime+(action===0?-5:5)))
+   }
+   report()
+  })
+ }
+ function videoID(){return new URL(location.href).searchParams.get("v")||location.pathname.match(/^\/shorts\/([\w-]+)/)?.[1]||""}
+ window.addEventListener("pagehide",disconnect)
+ function report(){
+  const v=document.querySelector("video"),id=videoID()
+  if(v && !v.ended && ((!v.paused && v.readyState>=2) || (held && controlled===v && videoKey===id))){
+   if(!v.paused)held=false
+   connect(v,id)
+   playing=true
+   const art=id&&/^[\w-]{11}$/.test(id)?"https://i.ytimg.com/vi/"+id+"/mqdefault.jpg":navigator.mediaSession?.metadata?.artwork?.[0]?.src||""
+   send({kind:"youtube",channel,position:String(v.currentTime||0),duration:String(Number.isFinite(v.duration)?v.duration:0),rate:String(v.playbackRate||1),paused:v.paused?"yes":"no",youtubeFocus:focusState()==="yes"?"yes":"background",art,title:(navigator.mediaSession?.metadata?.title||document.title.replace(/ - YouTube( Music)?$/,"")).slice(0,200),artist:(navigator.mediaSession?.metadata?.artist||"").slice(0,120)})
+  }else if(playing){playing=false;disconnect();send({kind:"paused"})}
+ }
+ for(const event of ["playing","pause","ended","seeked","ratechange"])document.addEventListener(event,report,true)
  setInterval(report,2500);report()
 }
