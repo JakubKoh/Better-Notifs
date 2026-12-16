@@ -11,7 +11,7 @@ for n in [16,32,128,256,512] {
   NSGradient(starting:NSColor(srgbRed:0.87,green:0.27,blue:0.055,alpha:1),ending:NSColor(srgbRed:1,green:0.68,blue:0.32,alpha:1))!.draw(in:bg,angle:75)
   bg.addClip()
   let tile=NSBezierPath(roundedRect:NSRect(x:205,y:310,width:614,height:780),xRadius:160,yRadius:160)
-  NSColor(white:0.045,alpha:1).setFill();tile.fill()
+  NSColor(white:0,alpha:1).setFill();tile.fill()
   let check=NSBezierPath();check.move(to:NSPoint(x:365,y:595));check.line(to:NSPoint(x:466,y:495));check.line(to:NSPoint(x:665,y:702));check.lineCapStyle = .round;check.lineJoinStyle = .round;check.lineWidth=71
   NSColor(srgbRed:1,green:0.59,blue:0.24,alpha:1).setStroke();check.stroke()
   try rep.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:path+"/icon_\(n)x\(n)"+(scale==2 ? "@2x":"")+".png"))

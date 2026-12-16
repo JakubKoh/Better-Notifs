@@ -120,7 +120,7 @@ final class Island:ObservableObject{
  var target=Display(), serial=0
  let panel=NSPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
  init(){
-  panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=false;panel.ignoresMouseEvents=true
+  panel.animationBehavior = .none;panel.alphaValue=1;panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=false;panel.ignoresMouseEvents=true
   panel.hidesOnDeactivate=false;panel.isFloatingPanel=true;panel.becomesKeyOnlyIfNeeded=true
   panel.level = .screenSaver;panel.collectionBehavior=[.canJoinAllApplications,.canJoinAllSpaces,.fullScreenAuxiliary,.stationary,.ignoresCycle]
   panel.contentView=NSHostingView(rootView:IslandView(state:self))
@@ -165,8 +165,10 @@ struct IslandView:View{
  @State var palette:[Color]=[.white,.gray]
  var body:some View{
   let d=state.content
+  let expandedHeight=state.notch+(d.kind==1 || d.kind==5 ? state.extra:34)
+  let height=state.open ? expandedHeight:max(12,state.notch)
   ZStack(alignment:.top){
-   Flare().fill(.black).frame(width:state.width,height:state.open ? state.notch+(d.kind==1 || d.kind==5 ? state.extra:34):max(12,state.notch))
+   Color(.sRGB,white:0,opacity:1)
    HStack(spacing:7){
     if d.kind==5 {Companion(name:d.mascot).frame(width:34,height:34)}else if d.kind==1 {Cover(d:d,palette:$palette)}else{Image(systemName:d.icon).font(.system(size:12,weight:.bold)).foregroundStyle(d.color)}
     VStack(alignment:.leading,spacing:1){
@@ -176,7 +178,9 @@ struct IslandView:View{
     if d.kind==5 {WorkingDots()}
     if d.kind==1 {Spacer(minLength:0);Waves(meter:state.meter,colors:palette)}
    }.padding(.horizontal,21).frame(width:state.width,height:d.kind==1 || d.kind==5 ? state.extra-6:28).padding(.top,state.notch).opacity(state.visible ? 1:0)
-  }.frame(width:500,height:140,alignment:.top)
+  }.frame(width:state.width,height:height,alignment:.top)
+   .clipShape(Flare())
+   .frame(width:500,height:140,alignment:.top)
  }
 }
 final class Model: NSObject,ObservableObject{
@@ -397,6 +401,27 @@ struct SettingsView:View{
 class App:NSObject,NSApplicationDelegate{
  var model:Model!,window:NSWindow!,item:NSStatusItem!
  func applicationDidFinishLaunching(_ n:Notification){
+  // Draw from the bundled bytes so a cached Launch Services icon cannot
+  // override the running app's Dock tile after an in-place update.
+  if let resource=Bundle.main.url(forResource:"Tangerine",withExtension:"icns"),
+     let data=try? Data(contentsOf:resource),let icon=NSImage(data:data) {
+   NSApp.applicationIconImage=icon
+   let tile=NSApp.dockTile
+   let view=NSImageView(frame:NSRect(origin:.zero,size:tile.size))
+   view.imageScaling = .scaleProportionallyUpOrDown
+   view.image=icon
+   tile.contentView=view
+   tile.display()
+   if let root=ProcessInfo.processInfo.environment["BN_TEST_ROOT"] {
+    let bitmap=view.bitmapImageRepForCachingDisplay(in:view.bounds)!
+    view.cacheDisplay(in:view.bounds,to:bitmap)
+    let sample=bitmap.colorAt(x:bitmap.pixelsWide/2,y:bitmap.pixelsHigh*4/5)!.usingColorSpace(.sRGB)!
+    precondition(sample.redComponent>0.8 && sample.greenComponent<0.7 && sample.blueComponent<0.45)
+    try! fm.createDirectory(atPath:root,withIntermediateDirectories:true)
+    try! bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:root).appendingPathComponent("dock.png"))
+    print("PASS orange Dock tile")
+   }
+  }
   model=Model();model.setup()
   item=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
   let icon=NSImage(size:NSSize(width:18,height:18),flipped:false){ _ in
@@ -490,7 +515,13 @@ func runTests(_ model:Model){
    let black=(0..<rep.pixelsWide).filter{(rep.colorAt(x:$0,y:y)?.alphaComponent ?? 0)>0.9}
    let rendered=CGFloat(black.count)*v.bounds.width/CGFloat(rep.pixelsWide)
    precondition(abs(rendered-(model.island.width-20))<3)
-   print("PASS panel",k,"width",rendered,"pt")
+   let scale=CGFloat(rep.pixelsHigh)/v.bounds.height
+   for inset in [2,8,16] {
+    let x=rep.pixelsWide/2+Int((model.island.width/2-19)*scale)
+    let color=rep.colorAt(x:x,y:Int((model.island.notch+CGFloat(inset))*scale))!.usingColorSpace(.sRGB)!
+    precondition(color.alphaComponent==1 && color.redComponent==0 && color.greenComponent==0 && color.blueComponent==0)
+   }
+   print("PASS opaque black panel",k,"width",rendered,"pt")
   }
  }
  model.demo();check(1,1);check(2.8,2);check(6.6,1)

@@ -12,7 +12,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/Better Notifs.iconset"
 swift icon.swift "$tmp/Better Notifs.iconset"
-iconutil -c icns "$tmp/Better Notifs.iconset" -o "$out/Resources/Better Notifs.icns"
+iconutil -c icns "$tmp/Better Notifs.iconset" -o "$out/Resources/Tangerine.icns"
 rustc --test engine.rs -o "$tmp/tests"
 "$tmp/tests"
 rustc -O engine.rs -o "$out/MacOS/bn-bridge"

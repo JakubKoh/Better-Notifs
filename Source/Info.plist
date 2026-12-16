@@ -2,11 +2,11 @@
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Better Notifs</string>
 <key>CFBundleIdentifier</key><string>local.betternotifs.notch</string>
-<key>CFBundleIconFile</key><string>Better Notifs</string>
+<key>CFBundleIconFile</key><string>Tangerine</string>
 <key>CFBundleName</key><string>Better Notifs</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0.1</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>1.0.2</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSAudioCaptureUsageDescription</key><string>Better Notifs measures Spotify or browser audio levels for the live waveform. Audio is never saved or sent.</string>
 <key>NSAppleEventsUsageDescription</key><string>Better Notifs reads the currently playing Spotify track for the notch.</string>
