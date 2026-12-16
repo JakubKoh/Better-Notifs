@@ -1,0 +1,7 @@
+Goose.gif and Frog.gif are Animated Noto Emoji by Google, distributed unchanged under CC BY 4.0.
+https://googlefonts.github.io/noto-emoji-files/?view=docs
+https://creativecommons.org/licenses/by/4.0/
+https://fonts.gstatic.com/s/e/notoemoji/latest/1fabf/512.gif
+https://fonts.gstatic.com/s/e/notoemoji/latest/1f438/512.gif
+
+Duck.gif is original artwork distributed under the project MIT license.

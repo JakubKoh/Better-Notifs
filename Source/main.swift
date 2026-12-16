@@ -1,0 +1,500 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+@_silgen_name("drop_step") func step(_ now:Double,_ event:Int32,_ duration:Double,_ media:Int32)->Int32
+let fm=FileManager.default, home=fm.homeDirectoryForCurrentUser
+let support=ProcessInfo.processInfo.environment["BN_TEST_ROOT"].map{URL(fileURLWithPath:$0)} ?? home.appendingPathComponent("Library/Application Support/Better Notifs")
+let inbox=support.appendingPathComponent("Inbox")
+let settings=home.appendingPathComponent(".claude/settings.json")
+let bridge=support.appendingPathComponent("bn-bridge")
+let defaults=UserDefaults.standard
+let accent=Color(red:0.87,green:0.34,blue:0.16)
+let mint=Color(red:0.38,green:0.91,blue:0.67)
+let sounds=["Glass","Tink","Ping","Pop","Purr","Submarine","Bottle","Blow","Frog","Funk","Hero","Morse","Sosumi","Basso"]
+typealias Dict=[String:Any]
+func json(_ obj:Any)throws->Data {try JSONSerialization.data(withJSONObject:obj,options:[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes])}
+func config(_ url:URL,enabled:Bool)throws {
+ let original=fm.fileExists(atPath:url.path) ? try Data(contentsOf:url):nil
+ guard var root=try JSONSerialization.jsonObject(with:original ?? Data("{}".utf8)) as? Dict,
+ var hooks=(root["hooks"] ?? Dict()) as? Dict else {throw CocoaError(.fileReadCorruptFile)}
+ if enabled && root["disableAllHooks"] as? Bool == true {throw NSError(domain:"Better Notifs",code:1,userInfo:[NSLocalizedDescriptionKey:"Claude has disabled all hooks."])}
+ for (name,match,event) in [("UserPromptSubmit","","working"),("Stop","","finished"),("PreToolUse","AskUserQuestion","question"),("Notification","permission_prompt|elicitation_dialog|agent_needs_input","permission")]{
+  guard var list=(hooks[name] ?? [Dict]()) as? [Dict] else{throw CocoaError(.fileReadCorruptFile)}
+  let command="\"$HOME/Library/Application Support/Better Notifs/bn-bridge\" "+event
+  list.removeAll{ group in
+   let items=group["hooks"] as? [Dict]
+   return items?.count==1 && items?.first?["command"] as? String == command
+  }
+  if enabled {
+   var group:Dict=["hooks":[["type":"command","command":command,"timeout":5] as Dict]]
+   if !match.isEmpty {group["matcher"]=match}
+   list.append(group)
+  }
+  hooks[name]=list.isEmpty ? nil:list
+ }
+ root["hooks"]=hooks.isEmpty ? nil:hooks
+ try fm.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+ if let original {
+  let backup=url.deletingLastPathComponent().appendingPathComponent("settings.before-drop-\(UUID().uuidString).bak")
+  try original.write(to:backup,options:.withoutOverwriting)
+  try fm.setAttributes([.posixPermissions:0o600],ofItemAtPath:backup.path)
+  guard try Data(contentsOf:url)==original else {throw CocoaError(.fileWriteUnknown)}
+ }
+ try json(root).write(to:url,options:.atomic)
+}
+func installBridge()throws{
+ try fm.createDirectory(at:inbox,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+ let binary=try Data(contentsOf:Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/bn-bridge"))
+ if (try? Data(contentsOf:bridge)) != binary {try binary.write(to:bridge,options:.atomic)}
+ try fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:bridge.path)
+}
+func browserSetup()throws{
+ try installBridge()
+ let manifest:Dict=["name":"local.betternotifs.bridge","description":"Better Notifs event receiver","path":bridge.path,"type":"stdio","allowed_origins":["chrome-extension://jicphoggmiapgmhnehlhiddjllfomecn/"]]
+ for dir in ["Google/Chrome","Arc/User Data","BraveSoftware/Brave-Browser","Microsoft Edge"]{
+  let base=home.appendingPathComponent("Library/Application Support/"+dir)
+  if !fm.fileExists(atPath:base.path){continue}
+  let folder=base.appendingPathComponent("NativeMessagingHosts")
+  try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+  try json(manifest).write(to:folder.appendingPathComponent("local.betternotifs.bridge.json"),options:.atomic)
+ }
+ let ext=support.appendingPathComponent("Browser Extension")
+ try fm.createDirectory(at:ext,withIntermediateDirectories:true)
+ for name in ["manifest.json","watch.js","worker.js"]{
+  try Data(contentsOf:Bundle.main.resourceURL!.appendingPathComponent("Browser Extension/"+name)).write(to:ext.appendingPathComponent(name),options:.atomic)
+ }
+ NSWorkspace.shared.activateFileViewerSelecting([ext])
+}
+func ax(_ el:AXUIElement,_ key:String)->AnyObject? {
+ var value:CFTypeRef?
+ AXUIElementCopyAttributeValue(el,key as CFString,&value)
+ return value
+}
+func desktop()->Int32{
+ guard AXIsProcessTrusted(),let app=NSRunningApplication.runningApplications(withBundleIdentifier:"com.anthropic.claudefordesktop").first else{return 7}
+ let root=AXUIElementCreateApplication(app.processIdentifier)
+ AXUIElementSetMessagingTimeout(root,0.2)
+ AXUIElementSetAttributeValue(root,"AXManualAccessibility" as CFString,kCFBooleanTrue)
+ guard let window=ax(root,"AXMainWindow") else{return 7}
+ var stack=[window as! AXUIElement], count=0, composer=false, web=false, question=false, inspected=0
+ let deadline=Date().addingTimeInterval(0.45)
+ while let el=stack.popLast(), count<1700,Date()<deadline{
+  count+=1
+  let role=ax(el,"AXRole") as? String ?? ""
+  if role=="AXWebArea" {web=true}
+  if role=="AXTextArea" || role=="AXTextField"{composer=true}
+  if web && role=="AXStaticText" && inspected<20,let text=ax(el,"AXValue") as? String {
+   inspected+=1
+   if text.count>8 && text.trimmingCharacters(in:.whitespacesAndNewlines).hasSuffix("?"){question=true}
+  }
+  if role=="AXButton" {
+   let label=((ax(el,"AXDescription") as? String) ?? (ax(el,"AXTitle") as? String) ?? "").lowercased()
+   if ["stop","stop response","stop generating","stop streaming","stop generation","stop claude"].contains(label){return 5}
+   if ["allow once","allow this action","always allow","allow for this session","approve once"].contains(label){return 4}
+   if ["send message","send","reply"].contains(label){composer=true}
+  }
+  if !["AXStaticText","AXImage","AXButton"].contains(role),let kids=ax(el,"AXChildren") as? [AXUIElement]{stack.append(contentsOf:kids)}
+ }
+ return web && composer ? (question ? 8:6):0
+}
+struct Flare:Shape{
+ func path(in r:CGRect)->Path{
+  let w=r.width,h=r.height,c=min(16,h/2)
+  var p=Path();p.move(to:.zero)
+  p.addQuadCurve(to:CGPoint(x:10,y:10),control:CGPoint(x:10,y:0))
+  p.addLine(to:CGPoint(x:10,y:h-c));p.addQuadCurve(to:CGPoint(x:10+c,y:h),control:CGPoint(x:10,y:h))
+  p.addLine(to:CGPoint(x:w-10-c,y:h));p.addQuadCurve(to:CGPoint(x:w-10,y:h-c),control:CGPoint(x:w-10,y:h))
+  p.addLine(to:CGPoint(x:w-10,y:10));p.addQuadCurve(to:CGPoint(x:w,y:0),control:CGPoint(x:w-10,y:0));p.closeSubpath();return p
+ }
+}
+struct Display:Equatable{
+ var kind:Int32=0,title="",detail="",spotify=false,art="",browser="",preview=false,mascot="Goose"
+ var icon:String {switch kind{case 1:return spotify ? "waveform":"play.fill";case 2:return "checkmark";case 3:return "questionmark";default:return "hand.raised.fill"}}
+ var color:Color {kind==1 ? (spotify ? mint:.red) : kind==2 ? mint:.orange}
+}
+final class Island:ObservableObject{
+ @Published var open=false; @Published var visible=false; @Published var content=Display()
+ @Published var notch:CGFloat=38; @Published var width:CGFloat=205
+ @Published var large=defaults.bool(forKey:"large")
+ var shownWidth:CGFloat {large ? max(width,382):width}
+ var extra:CGFloat {large ? 72:46}
+ func resize(){
+  withAnimation(.easeInOut(duration:0.23)){large.toggle()}
+  if ProcessInfo.processInfo.environment["BN_TEST_ROOT"]==nil {defaults.set(large,forKey:"large")}
+ }
+ let meter=Meter()
+ var target=Display(), serial=0
+ let panel=NSPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+ init(){
+  panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=false;panel.ignoresMouseEvents=true
+  panel.hidesOnDeactivate=false;panel.isFloatingPanel=true;panel.becomesKeyOnlyIfNeeded=true
+  panel.level = .screenSaver;panel.collectionBehavior=[.canJoinAllApplications,.canJoinAllSpaces,.fullScreenAuxiliary,.stationary,.ignoresCycle]
+  panel.contentView=NSHostingView(rootView:IslandView(state:self))
+  position()
+ }
+ var screen:NSScreen? {
+  let pointer=NSEvent.mouseLocation
+  return NSScreen.screens.first{NSMouseInRect(pointer,$0.frame,false)} ?? NSScreen.main ?? NSScreen.screens.first
+ }
+ func restore(){
+  position()
+  if open {panel.orderFrontRegardless()}
+ }
+ func position(){
+  guard let s=screen else{return}
+  notch=s.safeAreaInsets.top
+  if let a=s.auxiliaryTopLeftArea,let b=s.auxiliaryTopRightArea {width=b.minX-a.maxX+20}else{width=220}
+  panel.setFrame(NSRect(x:s.frame.midX-250,y:s.frame.maxY-140,width:500,height:140),display:true)
+ }
+ func show(_ d:Display){
+  guard target != d else{return}
+  meter.select(d)
+  if open && target.kind==1 && d.kind==1 && target.title==d.title {target=d;content=d;return}
+  target=d;serial+=1;let ticket=serial
+  let reduce=NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+  let switching=open
+  if open {withAnimation(.easeOut(duration:0.14)){visible=false;open=false}}
+  DispatchQueue.main.asyncAfter(deadline:.now()+(switching ? 0.21:0)){
+   guard self.serial==ticket else{return}
+   if d.kind==0 {self.panel.orderOut(nil);return}
+   self.content=d;self.panel.orderFrontRegardless()
+   DispatchQueue.main.asyncAfter(deadline:.now()+0.03){
+    guard self.serial==ticket else{return}
+    withAnimation(reduce ? .linear(duration:0.1):.spring(response:0.36,dampingFraction:0.81)){self.open=true}
+    withAnimation(.easeIn(duration:0.16).delay(0.07)){self.visible=true}
+   }
+  }
+ }
+}
+struct IslandView:View{
+ @ObservedObject var state:Island
+ @State var palette:[Color]=[.white,.gray]
+ var body:some View{
+  let d=state.content
+  ZStack(alignment:.top){
+   Flare().fill(.black).frame(width:state.open ? state.shownWidth:state.width,height:state.open ? state.notch+(d.kind==1 || d.kind==5 ? state.extra:34):max(12,state.notch))
+   HStack(spacing:7){
+    if d.kind==5 {Companion(name:d.mascot).frame(width:state.large ? 54:34,height:state.large ? 54:34)}else if d.kind==1 {Cover(d:d,palette:$palette).scaleEffect(state.large ? 1.4:1).padding(.horizontal,state.large ? 10:0)}else{Image(systemName:d.icon).font(.system(size:12,weight:.bold)).foregroundStyle(d.color)}
+    VStack(alignment:.leading,spacing:1){
+     Text(d.title).font(.system(size:state.large ? 16:13,weight:.semibold)).foregroundStyle(.white).minimumScaleFactor(d.kind==1 ? 1:0.74)
+     if !d.detail.isEmpty{Text(d.detail).font(.system(size:state.large ? 13:11)).foregroundStyle(.white.opacity(0.66))}
+    }.lineLimit(state.large && d.kind==1 ? 2:1)
+    if d.kind==5 {WorkingDots()}
+    if d.kind==1 {Spacer(minLength:0);Waves(meter:state.meter,colors:palette)}
+   }.padding(.horizontal,21).frame(width:state.shownWidth,height:d.kind==1 || d.kind==5 ? state.extra-6:28).padding(.top,state.notch).opacity(state.visible ? 1:0)
+  }.frame(width:500,height:140,alignment:.top)
+ }
+}
+final class Model: NSObject,ObservableObject{
+ let island=Island()
+ @Published var activity=defaults.object(forKey:"activity") as? Int ?? 1 {didSet{defaults.set(activity,forKey:"activity");refresh()}}
+ @Published var mascot=defaults.string(forKey:"mascot") ?? "Goose" {didSet{defaults.set(mascot,forKey:"mascot");refresh()}}
+ var jobs=[String:Date](),codexBusy=false,checking=false,demoJob=false
+ let codex=CodexActivity()
+ var isTest:Bool{ProcessInfo.processInfo.environment["BN_TEST_ROOT"] != nil}
+ func demoActivity(){
+  demoJob=true;refresh()
+  DispatchQueue.main.asyncAfter(deadline:.now()+4){self.demoJob=false;self.refresh()}
+ }
+ @Published var mode=defaults.integer(forKey:"media"){didSet{defaults.set(mode,forKey:"media");heartbeat();if mode != 0{spotifyInitial()}else{videos.removeAll()};refresh()}}
+ @Published var sound=defaults.string(forKey:"sound") ?? "Glass"{didSet{defaults.set(sound,forKey:"sound")}}
+ @Published var connected=false; @Published var access=false; @Published var notice=""; @Published var browser=false
+ var audio:NSSound?,player=Display(),videos=[String:(Display,Date)](),hover=false,scanning=false,lastAX:Int32=0
+ var testMedia=false,prev:Int32=0,ticks=0,stamp=Date.distantPast
+ var custom:String?{defaults.string(forKey:"custom")}
+ func play(){
+  audio?.stop()
+  if sound=="Silent"{return}
+  if sound=="Custom",let path=custom {audio=NSSound(contentsOfFile:path,byReference:false)}
+  else{audio=NSSound(contentsOfFile:"/System/Library/Sounds/"+sound+".aiff",byReference:false)}
+  if audio?.play() != true{notice="Couldn’t play that sound. Choose another audio file."}
+ }
+ func choose(){
+  let p=NSOpenPanel();p.allowedContentTypes=[.audio];p.allowsMultipleSelection=false
+  if p.runModal() == .OK,let u=p.url {
+   guard NSSound(contentsOf:u,byReference:false) != nil else{notice="Choose a playable WAV, MP3, AIFF or M4A file.";return}
+   defaults.set(u.path,forKey:"custom");sound="Custom";play()
+  }
+ }
+ func heartbeat(){
+  let marker=support.appendingPathComponent("media-active")
+  if mode==0 {if fm.fileExists(atPath:marker.path){try? fm.removeItem(at:marker)};return}
+  if !fm.fileExists(atPath:marker.path){try? fm.createDirectory(at:inbox,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700]);fm.createFile(atPath:marker.path,contents:nil)}
+  try? fm.setAttributes([.modificationDate:Date()],ofItemAtPath:marker.path)
+ }
+ func setup(){
+  island.meter.failure={ [weak self] in self?.notice="Waveform unavailable. Check System Audio Recording permission and restart playback." }
+  heartbeat()
+  connected=(try? String(contentsOf:settings,encoding:.utf8).contains("bn-bridge")) ?? false
+  browser=fm.fileExists(atPath:support.appendingPathComponent("Browser Extension/manifest.json").path)
+  access=AXIsProcessTrusted()
+  DistributedNotificationCenter.default().addObserver(self,selector:#selector(spotify(_:)),name:NSNotification.Name("com.spotify.client.PlaybackStateChanged"),object:nil,suspensionBehavior:.deliverImmediately)
+  if mode != 0 {spotifyInitial()}
+  Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){[weak self] _ in self?.tick()}
+ }
+ func spotifyInitial(){
+  guard !NSRunningApplication.runningApplications(withBundleIdentifier:"com.spotify.client").isEmpty else{return}
+  DispatchQueue.global().async{
+   let script="""
+   tell application id "com.spotify.client"
+     if player state is playing then return {name of current track, artist of current track, artwork url of current track}
+   end tell
+   """
+   var err:NSDictionary?
+   let result=NSAppleScript(source:script)?.executeAndReturnError(&err)
+   let name=result?.atIndex(1)?.stringValue,artist=result?.atIndex(2)?.stringValue ?? ""
+   let cover=result?.atIndex(3)?.stringValue ?? ""
+   DispatchQueue.main.async{
+    if let name {self.player=Display(kind:1,title:name,detail:artist,spotify:true,art:cover)}else if err==nil{self.player=Display()}
+   }
+  }
+ }
+ @objc func spotify(_ n:Notification){
+  guard let d=n.userInfo else{return}
+  DispatchQueue.main.async{
+   if d["Player State"] as? String=="Playing",let t=d["Name"] as? String{
+    self.player=Display(kind:1,title:t,detail:d["Artist"] as? String ?? "",spotify:true);self.stamp=Date();if self.mode != 0 {self.spotifyInitial()}
+   }else{self.player=Display()}
+  }
+ }
+ func consume(){
+  guard let files=try? fm.contentsOfDirectory(at:inbox,includingPropertiesForKeys:[.contentModificationDateKey]) else{return}
+  for f in files.sorted(by:{$0.path<$1.path}) where f.pathExtension=="json" {
+   defer{try? fm.removeItem(at:f)}
+   guard let date=try? f.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,date.timeIntervalSinceNow > -12,
+   let data=try? Data(contentsOf:f),let msg=try? JSONSerialization.jsonObject(with:data) as? [String:String],let kind=msg["kind"] else{continue}
+   let pid=Int32(f.deletingPathExtension().lastPathComponent.split(separator:"-").last ?? "") ?? 0
+   let browser=pid>0 ? NSRunningApplication(processIdentifier:pid)?.bundleIdentifier ?? "":""
+   let id=browser+(msg["id"] ?? "")
+   let source=msg["id"]==nil ? "code":id
+   if ["finished","idle","question","permission"].contains(kind){jobs[source]=nil}
+   switch kind{
+   case "working":jobs[source]=Date().addingTimeInterval(source=="code" ? 1800:35)
+   case "finished":refresh(2)
+   case "question":refresh(3)
+   case "permission":refresh(4)
+   case "youtube":
+    let d=Display(kind:1,title:msg["title"] ?? "YouTube",detail:msg["artist"] ?? "",art:msg["art"] ?? "",browser:browser)
+    videos[id]=(d,date)
+   case "paused":videos[id]=nil
+   default:break
+   }
+  }
+ }
+ func tick(){
+  ticks+=1
+  if let s=island.screen{
+   if island.panel.frame.midX != s.frame.midX || island.panel.frame.maxY != s.frame.maxY {island.restore()}
+   let p=NSEvent.mouseLocation
+   hover=abs(p.x-s.frame.midX)<((hover ? island.shownWidth:island.width)/2) && p.y<=s.frame.maxY && p.y>s.frame.maxY-(hover ? island.notch+island.extra:max(12,island.notch))
+  }
+  if ticks%3==0{consume()}
+  if ticks%15==1 && !checking && activity != 0 && !isTest {
+   checking=true
+   DispatchQueue.global(qos:.utility).async{
+    let busy=self.codex.scan()
+    DispatchQueue.main.async{self.codexBusy=busy;self.checking=false}
+   }
+  }
+  if ticks%50==0{heartbeat();if mode != 0 {spotifyInitial()}}
+  if ticks%20==0{
+   if access != AXIsProcessTrusted(){access=AXIsProcessTrusted()}
+   if NSRunningApplication.runningApplications(withBundleIdentifier:"com.spotify.client").isEmpty{player=Display()}
+  }
+  if ticks%8==0 && access && !scanning {
+   scanning=true
+   DispatchQueue.global(qos:.utility).async{
+    let e=desktop()
+    DispatchQueue.main.async{
+     self.scanning=false
+     if e==5 {self.jobs["desktop"]=Date().addingTimeInterval(4)}
+     if [4,6,7,8].contains(e){self.jobs["desktop"]=nil}
+     if e != 4 || self.lastAX != 4 {self.refresh(e)}
+     self.lastAX=e
+    }
+   }
+  }
+  refresh()
+ }
+ func refresh(_ e:Int32=0){
+  videos=videos.filter{$0.value.1.timeIntervalSinceNow > -9}
+  var media=player
+  if let v=videos.values.max(by:{$0.1<$1.1}),player.kind==0 || v.1>stamp {media=v.0}
+  if testMedia{media=Display(kind:1,title:"Night Walk",detail:"Preview",spotify:true,preview:true)}
+  let show=testMedia || (media.kind==1 && (mode==2 || (mode==1 && hover)))
+  jobs=jobs.filter{$0.value>Date()}
+  let working=demoJob || (!testMedia && (codexBusy || !jobs.isEmpty) && (activity==2 || (activity==1 && hover)))
+  if working {
+   let label=demoJob || !jobs.isEmpty ? "Claude working":"Codex working"
+   media=Display(kind:5,title:label,mascot:mascot)
+  }
+  let k=step(ProcessInfo.processInfo.systemUptime,e,3.8,(show || working) ? 1:0)
+  if k>=2 && (prev != k || (e==k && Date().timeIntervalSince(lastSound)>1.5)){play();lastSound=Date()}
+  prev=k
+  switch k{
+  case 2:island.show(Display(kind:k,title:"Claude finished."))
+  case 3:island.show(Display(kind:k,title:"Claude has a question."))
+  case 4:island.show(Display(kind:k,title:"Claude needs permission."))
+  case 1:island.show(media)
+  default:island.show(Display())
+  }
+ }
+ var lastSound=Date.distantPast
+ func demo(){
+  testMedia=true;refresh()
+  DispatchQueue.main.asyncAfter(deadline:.now()+1.6){self.refresh(2)}
+  DispatchQueue.main.asyncAfter(deadline:.now()+7.4){self.testMedia=false;self.refresh()}
+ }
+}
+struct MaximizeControl:View{
+ @ObservedObject var island:Island
+ var body:some View {
+  Button{island.resize()}label:{Label(island.large ? "Restore":"Maximize",systemImage:island.large ? "arrow.down.right.and.arrow.up.left":"arrow.up.left.and.arrow.down.right")}
+   .help("Change notch size")
+ }
+}
+struct SettingsView:View{
+ @ObservedObject var model:Model
+ func row<Content:View>(_ symbol:String,_ title:String,_ detail:String,@ViewBuilder controls:()->Content)->some View {
+  HStack(spacing:13){
+   Image(systemName:symbol).font(.system(size:16,weight:.medium)).frame(width:34,height:34).background(Color.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:10))
+   VStack(alignment:.leading,spacing:4){Text(title).font(.system(size:14,weight:.semibold));Text(detail).font(.system(size:12)).foregroundStyle(.secondary).lineLimit(2)}
+   Spacer(minLength:6);controls()
+  }.padding(.horizontal,16).frame(height:70)
+ }
+ func group<Content:View>(@ViewBuilder _ body:()->Content)->some View{
+  VStack(spacing:0){body()}.background(.background,in:RoundedRectangle(cornerRadius:17)).overlay(RoundedRectangle(cornerRadius:17).stroke(.primary.opacity(0.09)))
+ }
+ var body:some View {
+  VStack(alignment:.leading,spacing:18){
+   HStack{
+    VStack(alignment:.leading,spacing:4){Text("Better Notifs").font(.system(size:32,weight:.bold,design:.rounded));Text("Claude alerts and Now Playing").foregroundStyle(.secondary)}
+    Spacer()
+    MaximizeControl(island:model.island)
+    Button{model.demo()}label:{Label("Preview",systemImage:"play.fill").padding(.horizontal,6)}.controlSize(.large).buttonStyle(.borderedProminent).tint(accent)
+   }
+   ZStack(alignment:.top){
+    RoundedRectangle(cornerRadius:18).fill(LinearGradient(colors:[Color(red:0.15,green:0.24,blue:0.24),Color(red:0.35,green:0.48,blue:0.42)],startPoint:.topLeading,endPoint:.bottomTrailing))
+    Flare().fill(.black).frame(width:232,height:62)
+    HStack(spacing:7){Image(systemName:"checkmark").foregroundStyle(mint).font(.headline);Text("Claude finished.").foregroundStyle(.white).font(.system(size:13,weight:.semibold))}.padding(.top,34)
+   }.frame(height:90)
+   group{
+    row("speaker.wave.2","Alert sound",""){Picker("",selection:$model.sound){ForEach(sounds+["Silent"],id:\.self){Text($0).tag($0)};if let c=model.custom{Text(URL(fileURLWithPath:c).lastPathComponent).tag("Custom")}}.labelsHidden().frame(width:135);Button("Choose file…"){model.choose()};Button{model.play()}label:{Image(systemName:"play.fill")}.help("Play sound")}
+    Divider().padding(.leading,63)
+    row("waveform","Now Playing","Spotify and YouTube"){Picker("",selection:$model.mode){Text("Off").tag(0);Text("On hover").tag(1);Text("Always").tag(2)}.labelsHidden().pickerStyle(.segmented).frame(width:224)}
+   }
+   group{
+    row("ellipsis","Working","Claude and Codex"){
+     Picker("",selection:$model.mascot){ForEach(["Goose","Duck","Frog"],id:\.self){Text($0).tag($0)}}.labelsHidden().frame(width:84)
+     Button{model.demoActivity()}label:{Image(systemName:"play.fill")}.help("Preview working animation")
+     Picker("",selection:$model.activity){Text("Off").tag(0);Text("On hover").tag(1);Text("Always").tag(2)}.labelsHidden().pickerStyle(.segmented).frame(width:193)
+    }
+   }
+   Text("Connections").font(.system(size:17,weight:.semibold)).padding(.bottom,-6)
+   group{
+    row("terminal","Claude Code",model.connected ? "Hooks installed · restart existing sessions":"Replies, questions and permission requests"){
+     Button(model.connected ? "Disconnect":"Connect"){do{try installBridge();try config(settings,enabled:!model.connected);model.connected.toggle();model.notice=""}catch{model.notice=error.localizedDescription}}
+    }
+    Divider().padding(.leading,63)
+    row("macwindow","Claude Desktop",model.access ? "Accessibility enabled · watches the main window":"Needs Accessibility to detect the Stop button"){
+     if model.access{Image(systemName:"checkmark.circle.fill").foregroundStyle(.green).font(.title2)}else{Button("Open Settings"){_ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary);NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)}}
+    }
+    Divider().padding(.leading,63)
+    row("globe","Claude web & YouTube","Chrome and Chromium browsers"){
+     Button(model.browser ? "Show extension":"Set up…"){do{try browserSetup();model.browser=true;model.notice="In chrome://extensions enable Developer mode, click Load unpacked and select the highlighted folder. Reload your tabs."}catch{model.notice=error.localizedDescription}}
+    }
+   }
+   Text(model.notice.isEmpty ? "Close this window to keep Better Notifs running in the menu bar.":model.notice).font(.system(size:12)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true).frame(height:36,alignment:.topLeading)
+  }.padding(.horizontal,26).padding(.top,14).padding(.bottom,10).frame(minWidth:620,idealWidth:640,maxWidth:800).frame(maxWidth:.infinity,maxHeight:.infinity).background(Color(nsColor:.windowBackgroundColor))
+ }
+}
+class App:NSObject,NSApplicationDelegate{
+ var model:Model!,window:NSWindow!,item:NSStatusItem!
+ func applicationDidFinishLaunching(_ n:Notification){
+  model=Model();model.setup()
+  item=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
+  item.button?.image=NSImage(systemSymbolName:"rectangle.topthird.inset.filled",accessibilityDescription:"Better Notifs")
+  let menu=NSMenu()
+  for (label,sel,key) in [("Open Better Notifs",#selector(show),","),("Maximize / Restore Notch",#selector(resizeNotch),""),("Preview alert",#selector(preview),""),("Quit Better Notifs",#selector(quit),"q")]{let it=menu.addItem(withTitle:label,action:sel,keyEquivalent:key);it.target=self}
+  item.menu=menu
+  window=NSWindow(contentRect:.zero,styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
+  window.title="Better Notifs";window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true;window.isReleasedWhenClosed=false
+  let host=NSHostingView(rootView:SettingsView(model:model));window.contentView=host;window.collectionBehavior=[.fullScreenPrimary];window.contentMinSize=NSSize(width:620,height:762);window.setContentSize(NSSize(width:640,height:778));window.center()
+  show()
+  NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.activeSpaceDidChangeNotification,object:nil,queue:.main){[weak self] _ in
+   self?.model.island.restore()
+  }
+  NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){[weak self] _ in self?.model.island.position()}
+  if CommandLine.arguments.contains("--demo"){model.demo()}
+  if ProcessInfo.processInfo.environment["BN_TEST_ROOT"] != nil {
+   if let trigger=ProcessInfo.processInfo.environment["BN_TRIGGER"]{
+    Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){timer in
+     if fm.fileExists(atPath:trigger){timer.invalidate();runTests(self.model)}
+    }
+   }else{runTests(model)}
+  }
+ }
+ func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool{show();return true}
+ @objc func show(){NSApp.activate(ignoringOtherApps:true);window.makeKeyAndOrderFront(nil)}
+ @objc func resizeNotch(){model.island.resize()}
+ @objc func preview(){model.demo()}
+ @objc func quit(){NSApp.terminate(nil)}
+}
+func runTests(_ model:Model){
+ let url=support.appendingPathComponent("settings.json")
+ try! fm.createDirectory(at:inbox,withIntermediateDirectories:true)
+ let test:Dict=["unrelated":true,"hooks":["Stop":[["hooks":[["type":"command","command":"echo preserved"]]]]]]
+ try! json(test).write(to:url)
+ try! config(url,enabled:true);try! config(url,enabled:true)
+ let hooked=try! String(contentsOf:url,encoding:.utf8)
+ precondition(hooked.components(separatedBy:"bn-bridge").count==5)
+ try! config(url,enabled:false)
+ precondition(tryEqual(url,test))
+ print("PASS hook install, idempotency, removal and preservation")
+ let p=model.island.panel
+ func check(_ t:Double,_ k:Int32){
+  DispatchQueue.main.asyncAfter(deadline:.now()+t){
+   precondition(model.island.target.kind==k && model.island.content.kind==k && model.island.open && p.isVisible)
+   precondition(p.frame.maxY==model.island.screen!.frame.maxY)
+   if k==2 {precondition(model.audio != nil && model.notice.isEmpty)}
+   if k==1 {precondition(model.island.meter.bars.contains(where:{$0>0}))}
+   let v=p.contentView!,rep=v.bitmapImageRepForCachingDisplay(in:v.bounds)!
+   v.cacheDisplay(in:v.bounds,to:rep)
+   try! rep.representation(using:.png,properties:[:])!.write(to:support.appendingPathComponent("panel-\(k).png"))
+   let y=Int((model.island.notch+5)*CGFloat(rep.pixelsHigh)/v.bounds.height)
+   let black=(0..<rep.pixelsWide).filter{(rep.colorAt(x:$0,y:y)?.alphaComponent ?? 0)>0.9}
+   let rendered=CGFloat(black.count)*v.bounds.width/CGFloat(rep.pixelsWide)
+   precondition(abs(rendered-(model.island.shownWidth-20))<3)
+   print("PASS panel",k,"width",rendered,"pt")
+  }
+ }
+ model.island.large=false
+ model.demo();check(1,1);check(2.8,2);check(6.6,1)
+ DispatchQueue.main.asyncAfter(deadline:.now()+3.4){model.island.resize()}
+ check(4.4,2)
+ DispatchQueue.main.asyncAfter(deadline:.now()+4.9){model.island.resize()}
+ DispatchQueue.main.asyncAfter(deadline:.now()+8.1){
+  precondition(!p.isVisible);print("PASS dismissal and sound start")
+  model.demoActivity()
+  DispatchQueue.main.asyncAfter(deadline:.now()+0.8){
+   precondition(model.island.content.kind==5 && model.island.open)
+   for name in ["Goose","Duck","Frog"]{
+    let u=Bundle.main.url(forResource:name,withExtension:"gif",subdirectory:"Animations")!
+    let rep=NSBitmapImageRep(data:try! Data(contentsOf:u))!
+    precondition((rep.value(forProperty:.frameCount) as? Int ?? 0)>1 && rep.hasAlpha)
+   }
+   let start=Data(#"{"type":"event_msg","payload":{"type":"task_started"}}"#.utf8)
+   let stop=Data(#"{"type":"event_msg","payload":{"type":"task_complete"}}"#.utf8)
+   precondition(CodexActivity.status(start,previous:false) && !CodexActivity.status(stop,previous:true))
+   print("PASS working animation, transparent GIFs and Codex activity")
+   NSApp.terminate(nil)
+  }
+ }
+}
+func tryEqual(_ url:URL,_ expected:Dict)->Bool{
+ let value=try! JSONSerialization.jsonObject(with:Data(contentsOf:url)) as! NSDictionary
+ return value.isEqual(to:expected)
+}
+let app=NSApplication.shared
+let delegate=App()
+app.delegate=delegate;app.setActivationPolicy(.accessory);app.run()

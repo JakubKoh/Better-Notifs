@@ -1,0 +1,36 @@
+import AppKit
+let app=NSApplication.shared
+app.setActivationPolicy(.regular)
+let w=NSWindow(contentRect:NSRect(x:0,y:0,width:800,height:500),styleMask:[.titled,.resizable,.closable],backing:.buffered,defer:false)
+w.backgroundColor=NSColor(srgbRed:0.1,green:0.18,blue:0.19,alpha:1)
+w.title="Better Notifs · Full-screen test"
+w.collectionBehavior=[.fullScreenPrimary]
+let label=NSTextField(labelWithString:"Testing Better Notifs in full screen…")
+label.font=NSFont.systemFont(ofSize:19,weight:.medium);label.textColor = .white
+label.frame=NSRect(x:0,y:220,width:800,height:40);label.alignment = .center;label.autoresizingMask=[.minXMargin,.maxXMargin,.minYMargin,.maxYMargin]
+w.contentView!.addSubview(label)
+w.center();w.makeKeyAndOrderFront(nil);app.activate(ignoringOtherApps:true)
+let proc=Process()
+proc.executableURL=URL(fileURLWithPath:"Better Notifs.app/Contents/MacOS/Better Notifs")
+proc.environment=ProcessInfo.processInfo.environment.merging(["BN_TEST_ROOT":FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path]){_,new in new}
+let flag=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+proc.environment?["BN_TRIGGER"]=flag.path
+try! proc.run()
+var hits=0
+NotificationCenter.default.addObserver(forName:NSWindow.didEnterFullScreenNotification,object:w,queue:.main){_ in
+ print("Fullscreen entered",w.styleMask.contains(.fullScreen),w.frame)
+ try! Data().write(to:flag)
+ for t in [1.4,3.8,6.9]{
+  DispatchQueue.main.asyncAfter(deadline:.now()+t){
+   let list=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as! [[String:Any]]
+   let front=list.firstIndex{($0["kCGWindowOwnerPID"] as? Int32)==proc.processIdentifier && ($0["kCGWindowLayer"] as? Int)==Int(NSWindow.Level.screenSaver.rawValue)}
+   let back=list.firstIndex{($0["kCGWindowNumber"] as? Int)==w.windowNumber}
+   if let front,let back,front<back,w.styleMask.contains(.fullScreen),app.isActive {hits+=1;print("PASS overlay above full-screen app with focus retained",t)}
+   else {print("FAIL",front as Any,back as Any,app.isActive)}
+  }
+ }
+}
+DispatchQueue.main.asyncAfter(deadline:.now()+2){app.activate(ignoringOtherApps:true);w.makeKeyAndOrderFront(nil)}
+DispatchQueue.main.asyncAfter(deadline:.now()+2.5){w.toggleFullScreen(nil)}
+DispatchQueue.main.asyncAfter(deadline:.now()+14){print("Overlay checks passed",hits);app.terminate(nil)}
+app.run()

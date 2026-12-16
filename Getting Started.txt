@@ -1,0 +1,44 @@
+BETTER NOTIFS    /    Apple silicon
+
+Open Better Notifs.app. Preview plays a quiet sample, shows a sample player, then displays “Claude finished.” with your chosen sound. Closing the window keeps the app running. Use the menu bar icon to reopen or quit it. Open the app again after logging in.
+
+Maximize expands the notch. Restore returns it to compact mode. The settings window also supports native full screen.
+
+Working defaults to On hover. Pick Goose, Duck or Frog, then use the play button to preview it. Always keeps the companion visible during detected tasks. Off stops Codex session checks. Claude activity uses the connections below. Codex activity uses local task markers in recent session files. No prompts are sent to a server by Better Notifs.
+
+Choose file lets you pick a local sound. Keep that file in place. To test it, click the small play button.
+
+CONNECTIONS
+
+Claude Code
+Click Connect, then start a new Claude Code session. The app adds Stop, PreToolUse for AskUserQuestion, and Notification hooks to your user settings. UserPromptSubmit starts the working animation. It saves a backup next to the file. Disconnect removes these hooks.
+
+Claude Desktop
+Click Open Settings and enable Better Notifs in Privacy & Security → Accessibility. Detection follows the main window’s English Stop and composer controls. Switching conversations, very short responses, manually stopping a reply or changes to Claude’s interface can cause missed or extra alerts. A nearby question mark helps classify questions.
+
+Claude web and YouTube
+Click Set up. In Chrome, open chrome://extensions, turn on Developer mode, click Load unpacked and select the Browser Extension folder highlighted in Finder. Reload your Claude and YouTube tabs. Use the equivalent extensions page in Arc, Brave or Edge. Safari and Firefox are not supported. The extension sends event types and media metadata to the local helper. It does not forward chat text. To remove it, use the browser’s extensions page.
+
+NOW PLAYING
+
+Off hides the player. On hover shows it when you move the pointer to the notch. Always keeps it visible during playback. Claude alerts temporarily take its place.
+
+Allow Spotify automation for current track and cover art. For live audio levels on macOS 14.2 or newer, allow system audio recording if prompted. The meter measures the player or browser output locally. Other audible tabs in the same browser may contribute. Audio samples are never stored. If levels are unavailable the bars stay flat. Artwork loads from Spotify or YouTube image servers, with an icon fallback.
+
+BUILD AND TEST
+
+The app is locally signed. Rebuild on Apple silicon with rustc and Apple Command Line Tools using Source/build.sh. Keep Browser Extension beside Source. The script runs the Rust tests. For the isolated preview test, from this folder run
+
+BN_TEST_ROOT="$(mktemp -d)" "Better Notifs.app/Contents/MacOS/Better Notifs"
+
+The preview test expects default media and sound settings. It checks hook preservation in a temporary directory, the player, live preview levels, the Claude alert, notch width, media restoration and dismissal.
+
+FULL SCREEN
+
+Better Notifs stays above native full-screen apps and follows the pointer between displays. Move the pointer to the top center of the display to reveal the player in On hover mode. The transparent panel ignores clicks. Protected video and exclusive display modes may behave differently.
+
+Additional tests can be run from this folder with the commands below. The last test briefly opens a separate full-screen window and checks the overlay order while that window retains focus. Quit Better Notifs first.
+
+node Source/Tests/browser-test.js
+python3 Source/Tests/bridge.py
+swiftc Source/Tests/fullscreen.swift -o "$TMPDIR/bn-fulltest" && "$TMPDIR/bn-fulltest"

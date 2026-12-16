@@ -1,2 +1,43 @@
-# Better-Notifs
-A compact macOS notch for Claude and Codex activity, custom alerts, and Now Playing. Built with Rust and Swift.
+# Better Notifs
+
+A small menu bar app for Apple silicon Macs. The notch drops down to show Claude alerts, a working companion, or the current track or video. Claude alerts briefly take priority and then return you to the player.
+
+[Download the Apple silicon app](https://github.com/JakubKoh/Better-Notifs/raw/refs/heads/main/Better-Notifs-arm64.zip) · [Setup and tests](Getting%20Started.txt) · [MIT license](LICENSE)
+
+<img src="Source/Animations/Goose.gif" alt="Animated goose" width="70"> <img src="Source/Animations/Duck.gif" alt="Walking duck" width="70"> <img src="Source/Animations/Frog.gif" alt="Animated frog" width="70">
+
+## Getting started
+
+Requires macOS 13 or later on Apple silicon. Live audio levels require macOS 14.2 or later. The download is locally signed and has not been notarized by Apple. If macOS blocks it, build from source below.
+
+1. Unzip the app, move it to Applications and open it. Click **Preview** to try an alert. Pick a built-in sound or choose a local audio file.
+2. **Working** defaults to **On hover** with the goose. Choose **Always** for continuous visibility while a task is running. Use the small play button to try a companion.
+3. **Now Playing** starts off. Choose **On hover** or **Always** for artwork, title, artist or channel, and audio levels that pick up colors from the artwork.
+4. **Maximize** expands the notch. **Restore** returns it to its original width. Closing settings leaves the app running in the menu bar.
+
+## Connections and privacy
+
+- **Claude Code** — Connect installs local hooks in your user settings with a backup. Restart existing sessions. Disconnect removes the hooks.
+- **Claude Desktop** — grant Accessibility to detect response controls in the main window. English button labels and question detection are heuristics. Switching conversations or stopping a reply can affect alerts.
+- **Claude web and YouTube** — Set up registers a local native messaging helper and reveals the extension folder. Load it as an unpacked extension in a Chromium browser and reload your tabs. Safari and Firefox are unsupported.
+- **Codex** — when Working is enabled, the app looks for task start and stop markers in recent local session files. It reads a bounded portion of changed files on this Mac. No chat text is saved by Better Notifs or uploaded. This is a working indicator only. Older sessions and changes to the log format may be missed.
+- **Spotify and browser audio** — allow Spotify automation and system audio recording for artwork and live levels. Audio samples stay in memory. Other tabs in the same browser may influence the meter. Artwork requests go to the corresponding image servers.
+
+A working task takes priority over music. Claude alerts take priority over both. The overlay follows the pointer between displays and supports native full-screen Spaces. Exclusive or protected video modes may differ.
+
+## Build from source
+
+Install the Apple Command Line Tools with a recent macOS SDK and a stable Rust compiler. No Cargo packages are needed.
+
+```sh
+git clone https://github.com/JakubKoh/Better-Notifs.git
+cd Better-Notifs
+./Source/build.sh
+open "Better Notifs.app"
+```
+
+The build runs the Rust tests and signs the app locally. See [Getting Started](Getting%20Started.txt) for browser fixtures, native messaging tests, and an interactive full-screen test. Source changes can cause macOS to request permissions again.
+
+## License
+
+The code and original duck are MIT licensed. The animated goose and frog are by Google, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See [animation credits and sources](Source/Animations/CREDITS.txt).
