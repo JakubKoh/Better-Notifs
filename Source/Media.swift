@@ -2,24 +2,21 @@ import AppKit
 import CoreAudio
 import SwiftUI
 import AVFoundation
-@_silgen_name("bn_samples") func samples(_ pointer:UnsafePointer<Float>,_ n:Int)
-@_silgen_name("bn_level") func level()->Float
-
 @available(macOS 14.2,*)
 private final class Tap {
  var tap:AudioObjectID=0, device:AudioObjectID=0, io:AudioDeviceIOProcID?
  let queue=DispatchQueue(label:"local.betternotifs.levels")
- static func sources(spotify:Bool,browser:String)->[AudioObjectID] {
+ static func sources(playerID:String?,browser:String)->[AudioObjectID] {
   var address=AudioObjectPropertyAddress(mSelector:kAudioHardwarePropertyProcessObjectList,mScope:kAudioObjectPropertyScopeGlobal,mElement:0)
   var size:UInt32=0
   let sys=AudioObjectID(kAudioObjectSystemObject)
   guard AudioObjectGetPropertyDataSize(sys,&address,0,nil,&size)==0 else{return []}
   var ids=[AudioObjectID](repeating:0,count:Int(size)/4)
   guard AudioObjectGetPropertyData(sys,&address,0,nil,&size,&ids)==0 else{return []}
-  let names=spotify ? ["com.spotify.client"] : (browser.isEmpty ? ["com.google.chrome","company.thebrowser.browser","company.thebrowser.dia","com.brave.browser","com.microsoft.edgemac"]:[browser.lowercased()])
+  let names=playerID.map { [$0.lowercased()] } ?? (browser.isEmpty ? ["com.google.chrome","company.thebrowser.browser","company.thebrowser.dia","com.brave.browser","com.microsoft.edgemac"]:[browser.lowercased()])
   // Dia and Arc share a helper bundle ID. Resolve the owning app even for
   // audio services which Launch Services doesn't list as running apps.
-  let owner=spotify ? "com.spotify.client":browser
+  let owner=playerID ?? browser
   let roots=NSWorkspace.shared.runningApplications.compactMap { app -> String? in
    guard !owner.isEmpty,app.bundleIdentifier?.lowercased()==owner.lowercased(),
          let url=app.bundleURL else{return nil}
@@ -32,7 +29,8 @@ private final class Tap {
     var path=[CChar](repeating:0,count:4096)
     if proc_pidpath(pid,&path,4096)>0 {
      let executable=String(cString:path)
-     return roots.contains{executable.hasPrefix($0)}
+     if roots.contains(where:{executable.hasPrefix($0)}) {return true}
+     if playerID==nil {return false}
     }
    }
    var key=AudioObjectPropertyAddress(mSelector:kAudioProcessPropertyBundleID,mScope:kAudioObjectPropertyScopeGlobal,mElement:0)
@@ -43,16 +41,22 @@ private final class Tap {
    return names.contains{bundle==$0 || bundle.hasPrefix($0+".")}
   }.sorted()
  }
- func start(_ sources:[AudioObjectID])->Bool {
+ func start(_ sources:[AudioObjectID],_ window:AudioWindow)->Bool {
   guard !sources.isEmpty else{return false}
   let desc=CATapDescription(monoMixdownOfProcesses:sources)
   desc.name="Better Notifs waveform";desc.isPrivate=true;desc.muteBehavior = .unmuted
   guard AudioHardwareCreateProcessTap(desc,&tap)==0 else{return false}
+  var address=AudioObjectPropertyAddress(mSelector:kAudioTapPropertyFormat,mScope:kAudioObjectPropertyScopeGlobal,mElement:0)
+  var format=AudioStreamBasicDescription(), bytes=UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+  guard AudioObjectGetPropertyData(tap,&address,0,nil,&bytes,&format)==0,
+        format.mChannelsPerFrame==1,format.mBitsPerChannel==32,format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+        (8000...384000).contains(format.mSampleRate) else{return false}
+  let sampleRate=format.mSampleRate
   let config:[String:Any]=[kAudioAggregateDeviceNameKey:"Better Notifs meter",kAudioAggregateDeviceUIDKey:UUID().uuidString,kAudioAggregateDeviceIsPrivateKey:true,kAudioAggregateDeviceTapAutoStartKey:true,kAudioAggregateDeviceTapListKey:[[kAudioSubTapUIDKey:desc.uuid.uuidString]]]
   guard AudioHardwareCreateAggregateDevice(config as CFDictionary,&device)==0 else{return false}
   guard AudioDeviceCreateIOProcIDWithBlock(&io,device,queue,{_,buffers,_,_,_ in
    let b=buffers.pointee.mBuffers
-   if let data=b.mData {samples(data.assumingMemoryBound(to:Float.self),Int(b.mDataByteSize)/4)}
+   if let data=b.mData {window.push(data.assumingMemoryBound(to:Float.self),count:Int(b.mDataByteSize)/4,sampleRate:sampleRate)}
   })==0 else{return false}
   return AudioDeviceStart(device,io)==0
  }
@@ -66,58 +70,75 @@ final class Meter:ObservableObject{
  @Published var bars=[CGFloat](repeating:0,count:7)
  private let queue=DispatchQueue(label:"local.betternotifs.tap")
  private var tap:AnyObject?,timer:Timer?,key="",preview:AVAudioPlayer?
+ private var previewPCM:AVAudioPCMBuffer?
  private var attempted:[AudioObjectID]?
  var failure:(()->Void)?
  // Run only on queue. Browsers can recreate their audio service mid-track.
- private func connect(_ d:Display,_ next:String){
+ private func connect(_ d:Display,_ next:String,_ window:AudioWindow){
   if #available(macOS 14.2,*) {
-   let ids=Tap.sources(spotify:d.spotify,browser:d.browser)
+   let ids=Tap.sources(playerID:d.playerID,browser:d.browser)
    if attempted==ids{return}
    attempted=ids
    tap=nil
    let source=Tap()
-   if source.start(ids){tap=source;return}
+   if source.start(ids,window){tap=source;return}
   }
   DispatchQueue.main.async{if self.key==next {self.failure?()}}
  }
  func select(_ d:Display){
-  let next=d.kind==1 ? (d.preview ? "preview":d.spotify ? "spotify":"web"+d.browser):""
+  let next=d.kind==1 ? (d.preview ? "preview":d.playerID ?? ("web"+d.browser)):""
   if key==next{return}
   key=next
-  timer?.invalidate();timer=nil;preview?.stop();preview=nil
+  timer?.invalidate();timer=nil;preview?.stop();preview=nil;previewPCM=nil
   bars=Array(repeating:0,count:7)
+  let window=AudioWindow()
   queue.async{
    self.tap=nil;self.attempted=nil
-   _=level()
    guard !next.isEmpty && !d.preview else{return}
-   self.connect(d,next)
+   self.connect(d,next,window)
   }
   if next.isEmpty{return}
   if d.preview {
-   preview=try? AVAudioPlayer(contentsOf:URL(fileURLWithPath:"/System/Library/Sounds/Hero.aiff"))
-   preview?.isMeteringEnabled=true;preview?.volume=0.16;preview?.play()
+   let url=URL(fileURLWithPath:"/System/Library/Sounds/Hero.aiff")
+   if let file=try? AVAudioFile(forReading:url),let pcm=AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:AVAudioFrameCount(file.length)) {
+    try? file.read(into:pcm);previewPCM=pcm
+   }
+   preview=try? AVAudioPlayer(contentsOf:url)
+   preview?.volume=0.16;preview?.play()
   }
-  var ticks=0,reported=false
-  let verify=CommandLine.arguments.contains("--verify-youtube") && !d.preview && !d.spotify
-  timer=Timer.scheduledTimer(withTimeInterval:0.055,repeats:true){[weak self] _ in
+  var ticks=0,reported=false,previewPosition=0
+  var analyzer:Spectrum?
+  var buffer=[Float](repeating:0,count:16384)
+  let verify=CommandLine.arguments.contains("--verify-youtube") && !d.preview && d.playerID==nil
+  let timer=Timer(timeInterval:1.0/60,repeats:true){[weak self] _ in
    guard let self else{return}
    ticks+=1
-   if #available(macOS 14.2,*), !d.preview && ticks%40==0 {self.queue.async{self.connect(d,next)}}
-   var v=level()
-   if verify && !reported && v>0.00001 {
-    print("PASS live YouTube audio",d.browser,v);fflush(stdout);reported=true
+   if #available(macOS 14.2,*), !d.preview && ticks%132==0 {self.queue.async{self.connect(d,next,window)}}
+   if let player=self.preview,player.isPlaying,let pcm=self.previewPCM,let data=pcm.floatChannelData?[0] {
+    let end=min(Int(pcm.frameLength),Int(player.currentTime*pcm.format.sampleRate))
+    if end>previewPosition {
+     window.push(data.advanced(by:previewPosition),count:end-previewPosition,sampleRate:pcm.format.sampleRate)
+     previewPosition=end
+    }
    }
-   if let p=self.preview,p.isPlaying{p.updateMeters();v=pow(10,p.averagePower(forChannel:0)/20)}
-   let y=CGFloat(min(1,log10(1+v*22)/1.05))
-   if y>0 || self.bars.contains(where:{$0>0}) {self.bars=Array(self.bars.dropFirst())+[y]}
+   let (n,rate)=window.take(into:&buffer)
+   guard rate>0 else{return}
+   if analyzer?.sampleRate != rate {analyzer=Spectrum(sampleRate:rate)}
+   let values=buffer.withUnsafeBufferPointer{analyzer!.update(UnsafeBufferPointer(rebasing:$0[..<n]))}
+   if values != self.bars {self.bars=values}
+   if verify && !reported && values.contains(where:{$0>0}) {
+    print("PASS live YouTube audio",d.browser,values);fflush(stdout);reported=true
+   }
   }
+  self.timer=timer
+  RunLoop.main.add(timer,forMode:.common)
  }
 }
 struct Waves:View{
  @ObservedObject var meter:Meter
  let colors:[Color]
  var body:some View{
-  HStack(spacing:1.5){ForEach(0..<7,id:\.self){i in Capsule().frame(width:2,height:2+18*meter.bars[i])}}.foregroundStyle(LinearGradient(colors:colors,startPoint:.leading,endPoint:.trailing)).frame(height:22).animation(.linear(duration:0.055),value:meter.bars)
+  HStack(spacing:1.5){ForEach(0..<7,id:\.self){i in Capsule().frame(width:2,height:3+16.5*meter.bars[i])}}.foregroundStyle(LinearGradient(colors:colors,startPoint:.leading,endPoint:.trailing)).frame(height:22).animation(.linear(duration:1.0/60),value:meter.bars)
  }
 }
 // Average three vertical bands in sRGB, weighting saturated pixels over shadows.
@@ -147,6 +168,7 @@ func artworkColors(_ image:NSImage)->[Color] {
   return Color(hue:base.hueComponent,saturation:min(0.78,sat*1.35),brightness:min(1,max(0.79,base.brightnessComponent)+Double(band)*0.065))
  }
 }
+private struct ArtworkKey:Equatable {let url:String;let bytes:Data?}
 struct Cover:View{
  let d:Display
  @Binding var palette:[Color]
@@ -155,13 +177,18 @@ struct Cover:View{
   ZStack{
    if d.preview {Image(nsImage:NSApp.applicationIconImage).resizable()}
    else if let image {Image(nsImage:image).resizable().scaledToFill()}
-   else {Color.white.opacity(0.13);Image(systemName:d.spotify ? "music.note":"play.fill").foregroundStyle(d.color)}
-  }.frame(width:d.spotify ? 30:42,height:30).clipShape(RoundedRectangle(cornerRadius:5)).task(id:d.art){
+   else {Color.white.opacity(0.13);Image(systemName:d.isMusic ? "music.note":"play.fill").foregroundStyle(d.color)}
+  }.frame(width:d.isMusic ? 30:42,height:30).clipShape(RoundedRectangle(cornerRadius:5)).task(id:ArtworkKey(url:d.art,bytes:d.localArt)){
    image=nil;palette=[.white,.gray]
    if d.preview{palette=artworkColors(NSApp.applicationIconImage);return}
+   if d.appleMusic {
+    palette=[Color(red:1,green:0.18,blue:0.32),Color(red:1,green:0.69,blue:0.78)]
+    if let data=d.localArt,let cover=NSImage(data:data){image=cover;palette=artworkColors(cover)}
+    return
+   }
    guard let u=URL(string:d.art),u.scheme=="https",let host=u.host,["i.scdn.co","i.ytimg.com","img.youtube.com","i1.sndcdn.com","lh3.googleusercontent.com","yt3.ggpht.com"].contains(host) else{return}
    if let (bytes,_)=try? await URLSession.shared.data(from:u),!Task.isCancelled,bytes.count<8_000_000{image=NSImage(data:bytes);if let image {palette=artworkColors(image)
-    if CommandLine.arguments.contains("--verify-youtube") && !d.spotify {print("PASS YouTube artwork decoded");fflush(stdout)}
+    if CommandLine.arguments.contains("--verify-youtube") && !d.isMusic {print("PASS YouTube artwork decoded");fflush(stdout)}
    }}
   }
  }

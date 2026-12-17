@@ -6,9 +6,10 @@ struct VisibilityRules {
     var hideAlerts=false
     var hideAtSource=false
 
-    func hidesMedia(fullScreen:Bool, spotify:Bool, app:String, browser:String, youtubeActive:Bool)->Bool {
+    func hidesMedia(fullScreen:Bool, spotify:Bool, appleMusic:Bool=false, app:String, browser:String, youtubeActive:Bool)->Bool {
         if fullScreen && hidePlayer {return true}
         guard hideAtSource else{return false}
+        if appleMusic {return app==musicID}
         if spotify {return app==spotifyID}
         return !browser.isEmpty && app==browser && youtubeActive
     }
@@ -51,7 +52,7 @@ struct VisibilityButton:View {
                 Text("Alert sounds still play.").font(.caption).foregroundStyle(.secondary).padding(.top,-9)
                 Divider()
                 Text("While watching or listening").font(.headline)
-                Toggle("Hide Now Playing in YouTube or Spotify",isOn:$model.hideSource)
+                Toggle("Hide Now Playing in YouTube, Spotify or Music",isOn:$model.hideSource)
                 Text("Switch to another tab or app to see the player again.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }.toggleStyle(.switch).tint(accent).padding(20).frame(width:380)
         }

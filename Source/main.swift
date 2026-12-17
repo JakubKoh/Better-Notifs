@@ -97,10 +97,17 @@ struct Flare:Shape{
  }
 }
 struct Display:Equatable{
- var kind:Int32=0,title="",detail="",spotify=false,art="",browser="",preview=false,mascot="Goose"
+ var kind:Int32=0,title="",detail="",spotify=false,appleMusic=false,localArt:Data?=nil,art="",browser="",preview=false,mascot="Goose"
  var channel="",paused=false,position=0.0,duration=0.0,rate=1.0,sample=Date.distantPast
- var controllable:Bool {kind==1 && !preview && (spotify || !channel.isEmpty)}
- var icon:String {switch kind{case 1:return spotify ? "waveform":"play.fill";case 2:return "checkmark";case 3:return "questionmark";default:return "hand.raised.fill"}}
+ var playerID:String? {appleMusic ? musicID:(spotify ? spotifyID:nil)}
+ var isMusic:Bool {playerID != nil}
+ static func preferred(_ candidates:[(Display,Date)])->Display {
+  candidates.filter{$0.0.kind==1}.max{a,b in
+   a.0.paused==b.0.paused ? a.1<b.1:a.0.paused
+  }?.0 ?? Display()
+ }
+ var controllable:Bool {kind==1 && !preview && (isMusic || !channel.isEmpty)}
+ var icon:String {switch kind{case 1:return isMusic ? "waveform":"play.fill";case 2:return "checkmark";case 3:return "questionmark";default:return "hand.raised.fill"}}
  var color:Color {kind==1 ? (spotify ? tangerine:.red) : kind==2 ? tangerine:.orange}
 }
 @_silgen_name("bn_control") func sendControl(_ key:UnsafePointer<CChar>,_ action:UInt8)->Bool
@@ -109,8 +116,8 @@ struct Transport:View {
  @ObservedObject var state:Island
  let d:Display
  var body:some View {
-  let symbols=[d.spotify ? "backward.end.fill":"gobackward.5",d.paused ? "play.fill":"pause.fill",d.spotify ? "forward.end.fill":"goforward.5"]
-  let labels=[d.spotify ? "Previous track":"Back 5 seconds",d.paused ? "Play":"Pause",d.spotify ? "Next track":"Forward 5 seconds"]
+  let symbols=[d.isMusic ? "backward.end.fill":"gobackward.5",d.paused ? "play.fill":"pause.fill",d.isMusic ? "forward.end.fill":"goforward.5"]
+  let labels=[d.isMusic ? "Previous track":"Back 5 seconds",d.paused ? "Play":"Pause",d.isMusic ? "Next track":"Forward 5 seconds"]
   HStack(spacing:8){
    ForEach(0..<3,id:\.self){i in
     Button{state.command?(d,UInt8(i))}label:{
@@ -118,7 +125,7 @@ struct Transport:View {
       .foregroundStyle(.white).frame(width:38,height:27)
       .background(.white.opacity(state.highlighted==i ? 0.19:0),in:Capsule()).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityLabel(labels[i])
-     .disabled(i != 1 && !d.spotify && d.duration<=0)
+     .disabled(i != 1 && !d.isMusic && d.duration<=0)
    }
   }
  }
@@ -156,7 +163,7 @@ final class Island:ObservableObject{
   let active=controls && visible && open && target.kind==1 && abs(x)<65 && y>=45 && y<72
   // Match the three 38 pt hit targets and leave the 8 pt gaps clear.
   let index=active ? (0..<3).first{abs(x-CGFloat($0-1)*46)<19}:nil
-  let highlight=(content.spotify || content.duration>0 || index==1) ? index:nil
+  let highlight=(content.isMusic || content.duration>0 || index==1) ? index:nil
   if highlighted != highlight {highlighted=highlight}
   if panel.ignoresMouseEvents==active {panel.ignoresMouseEvents = !active}
  }
@@ -224,7 +231,7 @@ struct IslandView:View{
     if d.kind==5 {WorkingDots()}
     if d.kind==1 {Spacer(minLength:0);Waves(meter:state.meter,colors:palette)}
    }.padding(.horizontal,21).frame(width:state.width,height:d.kind==1 || d.kind==5 || d.kind==9 ? 40:28).padding(.top,state.notch).opacity(state.visible ? 1:0)
-   if d.kind==1 && !d.spotify && d.duration>0 {
+   if d.kind==1 && !d.isMusic && d.duration>0 {
     VideoProgress(d:d).padding(.horizontal,26).padding(.top,state.notch+38).opacity(state.visible ? 1:0)
    }
    if state.controls {
@@ -316,7 +323,8 @@ final class Model: NSObject,ObservableObject{
   demoJob=true;refresh()
   DispatchQueue.main.asyncAfter(deadline:.now()+4){self.demoJob=false;self.refresh()}
  }
- @Published var mode=defaults.object(forKey:"media") as? Int ?? 1{didSet{defaults.set(mode,forKey:"media");heartbeat();if mode != 0{spotifyInitial()}else{videos.removeAll()};refresh()}}
+ let music=AppleMusic()
+ @Published var mode=defaults.object(forKey:"media") as? Int ?? 1{didSet{defaults.set(mode,forKey:"media");heartbeat();music.enabled=mode != 0;if mode != 0{spotifyInitial();music.read()}else{videos.removeAll();music.reset()};refresh()}}
  @Published var sound=defaults.string(forKey:"sound") ?? "Glass"{didSet{defaults.set(sound,forKey:"sound")}}
  @Published var connected=false; @Published var access=false; @Published var notice=""; @Published var browsers=[Browser]()
  @Published var hasSpotify=false
@@ -364,6 +372,12 @@ final class Model: NSObject,ObservableObject{
   island.meter.failure={ [weak self] in self?.notice="Waveform unavailable. Check System Audio Recording permission and restart playback." }
   heartbeat()
   prepare()
+  if !isTest {
+   music.enabled=mode != 0
+   music.changed={ [weak self] in self?.refresh() }
+   music.error={ [weak self] text in self?.notice=text }
+   music.start()
+  }
   recoverRetries()
   access=AXIsProcessTrusted()
   DistributedNotificationCenter.default().addObserver(self,selector:#selector(spotify(_:)),name:NSNotification.Name("com.spotify.client.PlaybackStateChanged"),object:nil,suspensionBehavior:.deliverImmediately)
@@ -383,8 +397,9 @@ final class Model: NSObject,ObservableObject{
   pausedSpotify=false;player=Display(kind:1,title:name,detail:artist,spotify:true,art:cover)
  }
  func control(_ d:Display,_ action:UInt8){
-  guard action<3,d.controllable,d.channel==island.target.channel,d.spotify==island.target.spotify,island.target.kind==1 else{return}
-  if !d.spotify {
+  guard action<3,d.controllable,d.channel==island.target.channel,d.playerID==island.target.playerID,island.target.kind==1 else{return}
+  if d.appleMusic {music.control(action);return}
+  if !d.isMusic {
    if !d.channel.withCString({sendControl($0,action)}) {notice="Reload Better Notifs in your browser’s extensions, then refresh YouTube."}
    return
   }
@@ -494,6 +509,7 @@ final class Model: NSObject,ObservableObject{
   }
   if ticks%50==0{heartbeat();if hasSpotify {checkSpotify(false)}}
   if ticks%20==0{
+   if !isTest && mode != 0 {music.check(false)}
    if access != AXIsProcessTrusted(){access=AXIsProcessTrusted()}
    if NSRunningApplication.runningApplications(withBundleIdentifier:"com.spotify.client").isEmpty{player=Display()}
   }
@@ -514,12 +530,12 @@ final class Model: NSObject,ObservableObject{
   refresh()
   if verifyVideo && ticks%10==0 {
    let d=island.content
-   if island.panel.isVisible && island.open && island.visible && d.kind==1 && !d.spotify && !videos.isEmpty {
+   if island.panel.isVisible && island.open && island.visible && d.kind==1 && !d.isMusic && !videos.isEmpty {
     if !reportedVideo {
      print("PASS live YouTube panel",d.browser,"title",!d.title.isEmpty,"channel",!d.detail.isEmpty,"thumbnail",!d.art.isEmpty,"working",codexBusy || !jobs.isEmpty)
      fflush(stdout);reportedVideo=true
     }
-   }else if reportedVideo && videos.isEmpty && (island.target.kind != 1 || island.target.spotify){
+   }else if reportedVideo && videos.isEmpty && (island.target.kind != 1 || island.target.isMusic){
     print("PASS live YouTube dismissal");fflush(stdout);reportedVideo=false
    }
   }
@@ -528,13 +544,12 @@ final class Model: NSObject,ObservableObject{
   if let end=clearSpotifyAt,end<=Date(){clearSpotifyAt=nil;player=Display()}
   videos=videos.filter{$0.value.1.timeIntervalSinceNow > -9}
   if playingVideo != !videos.isEmpty {playingVideo = !videos.isEmpty}
-  var media=player
-  let latest=videos.values.max{a,b in a.0.paused==b.0.paused ? a.1<b.1:a.0.paused}
-  if let v=latest,player.kind==0 || (v.0.paused != player.paused ? player.paused:v.1>stamp) {media=v.0}
+  music.tick()
+  var media=Display.preferred([(player,stamp),(music.track,music.stamp)] + Array(videos.values))
   if testMedia{media=Display(kind:1,title:"Night Walk",detail:"Preview",spotify:true,preview:true)}
   let rules=VisibilityRules(hidePlayer:hidePlayer,hideAlerts:hideAlerts,hideAtSource:hideSource)
   let viewing=(youtubeFocus[media.browser]?.1.timeIntervalSinceNow ?? -100) > -10
-  let hidden=rules.hidesMedia(fullScreen:fullScreen,spotify:media.spotify,app:frontID,browser:media.browser,youtubeActive:viewing)
+  let hidden=rules.hidesMedia(fullScreen:fullScreen,spotify:media.spotify,appleMusic:media.appleMusic,app:frontID,browser:media.browser,youtubeActive:viewing)
   let show=(testMedia || (media.kind==1 && (mode==2 || (mode==1 && hover)))) && !hidden
   jobs=jobs.filter{$0.value>Date()}
   started=started.filter{$0.value.timeIntervalSinceNow > -1800}
@@ -593,6 +608,8 @@ struct ModeControl:View {
 }
 struct SettingsView:View{
  @ObservedObject var model:Model
+ @ObservedObject var music:AppleMusic
+ init(model:Model){self.model=model;self.music=model.music}
  func row<Content:View>(_ symbol:String,_ title:String,_ detail:String,@ViewBuilder controls:()->Content)->some View {
   HStack(spacing:13){
    Image(systemName:symbol).font(.system(size:16,weight:.medium)).frame(width:34,height:34).background(Color.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:10))
@@ -604,6 +621,7 @@ struct SettingsView:View{
   VStack(spacing:0){body()}.background(.background,in:RoundedRectangle(cornerRadius:17)).overlay(RoundedRectangle(cornerRadius:17).stroke(.primary.opacity(0.09)))
  }
  var body:some View {
+  ScrollView{
   VStack(alignment:.leading,spacing:14){
    HStack{
     VStack(alignment:.leading,spacing:4){Text("Better Notifs").font(.system(size:32,weight:.bold,design:.rounded));Text("Claude alerts and Now Playing").foregroundStyle(.secondary)}
@@ -619,7 +637,7 @@ struct SettingsView:View{
    group{
     row("speaker.wave.2","Alert sound",""){Picker("",selection:$model.sound){ForEach(sounds+["Silent"],id:\.self){Text($0).tag($0)};if let c=model.custom{Text(URL(fileURLWithPath:c).lastPathComponent).tag("Custom")}}.labelsHidden().frame(width:135);Button("Choose file…"){model.choose()};Button{model.play()}label:{Image(systemName:"play.fill")}.help("Play sound")}
     Divider().padding(.leading,63)
-    row("waveform","Now Playing",model.playingVideo ? (model.mode==1 ? "YouTube playing · hover over the notch":"YouTube playing"):"Spotify and YouTube"){ModeControl(label:"Now Playing",selection:$model.mode)}
+    row("waveform","Now Playing",model.playingVideo ? (model.mode==1 ? "YouTube playing · hover over the notch":"YouTube playing"):"Spotify, Apple Music and YouTube"){ModeControl(label:"Now Playing",selection:$model.mode)}
    }
    group{
     row("ellipsis","Working","Claude and Codex"){
@@ -630,6 +648,11 @@ struct SettingsView:View{
    }
    Text("Connections").font(.system(size:17,weight:.semibold)).padding(.bottom,-6)
    group{
+    row("music.note.list","Apple Music",music.status){
+     if music.allowed {Image(systemName:"checkmark.circle.fill").foregroundStyle(tangerine).font(.title2)}
+     else{Button(music.denied ? "Open Settings":"Connect"){if music.denied{model.openAutomation()}else{music.check(true)}}.disabled(music.checking)}
+    }
+    Divider().padding(.leading,63)
     if model.hasSpotify {
      row("music.note","Spotify",model.spotifyStatus){
       if model.spotifyAllowed {Image(systemName:"checkmark.circle.fill").foregroundStyle(tangerine).font(.title2)}
@@ -654,7 +677,7 @@ struct SettingsView:View{
     }
    }
    Text(model.notice.isEmpty ? "Reopen settings from the Dock or the checkmark in the menu bar.":model.notice).font(.system(size:12)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true).frame(height:36,alignment:.topLeading)
-  }.padding(.horizontal,26).padding(.top,14).padding(.bottom,10).frame(minWidth:620,idealWidth:640,maxWidth:800).frame(maxWidth:.infinity,maxHeight:.infinity).background(Color(nsColor:.windowBackgroundColor))
+  }.padding(.horizontal,26).padding(.top,14).padding(.bottom,10).frame(minWidth:620,idealWidth:640,maxWidth:800)}.frame(maxWidth:.infinity,maxHeight:.infinity).background(Color(nsColor:.windowBackgroundColor))
  }
 }
 class App:NSObject,NSApplicationDelegate{
@@ -969,6 +992,10 @@ func tryEqual(_ url:URL,_ expected:Dict)->Bool{
  let value=try! JSONSerialization.jsonObject(with:Data(contentsOf:url)) as! NSDictionary
  return value.isEqual(to:expected)
 }
+#if MEDIA_TESTS
+runMediaTests()
+#else
 let app=NSApplication.shared
 let delegate=App()
 app.delegate=delegate;app.setActivationPolicy(.regular);app.run()
+#endif

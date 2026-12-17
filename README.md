@@ -25,9 +25,9 @@ Open Visibility beside Preview. Give priority to Claude is on by default. When b
 
 - Hide Now Playing in full screen hides the player, including on hover.
 - Hide notifications in full screen suppresses Claude banners. Your chosen sound still plays. Hidden banners do not replay when you return.
-- Hide Now Playing in YouTube or Spotify hides the player when the corresponding YouTube tab or Spotify app is in front. Switching to another tab or app restores your usual display mode.
+- Hide Now Playing in YouTube, Spotify or Music hides the player when its app or YouTube tab is in front. Switching to another tab or app restores your usual display mode.
 
-Hover over the player to pause or resume. Spotify’s side buttons go to the previous or next track. YouTube’s jump back or forward five seconds. The orange line shows video progress. Live streams without a known duration only show playback controls. Only the button row accepts clicks. The button under your pointer lights up. Spotify track changes keep the player open.
+Hover over the player to pause or resume. In Spotify and Apple Music, the side buttons go to the previous or next track. YouTube’s jump back or forward five seconds. The orange line shows video progress. Live streams without a known duration only show playback controls. Only the button row accepts clicks. The button under your pointer lights up. Track changes keep the player open.
 
 YouTube controls need Better Notifs extension 1.3 or newer. When the extension version changes, reload Better Notifs on the browser’s extensions page, then refresh existing YouTube and Claude tabs. Tabs opened before the reload lose their connection until refreshed. If your browser loaded a temporary copy, use Set up browsers to load the current folder. No additional browser permissions are needed.
 
@@ -37,6 +37,8 @@ YouTube controls need Better Notifs extension 1.3 or newer. When the extension v
 - **Claude Desktop** — grant Accessibility to detect response controls in the main window. English button labels and question detection are heuristics. Switching conversations or stopping a reply can affect alerts.
 - **Claude web and YouTube** — On launch the app prepares a local native messaging helper for each supported browser it finds. Click **Set up browsers**, then **Open** by the browser you use. Enable Developer mode and drag the orange folder onto the extensions page. Reload your tabs. Repeat per browser and profile. A checkmark appears after the helper hears from the browser. Chrome, Arc, Dia, Edge, Brave, Chromium and Vivaldi are detected. Browser policies may restrict unpacked extensions. Safari and Firefox are unsupported.
 - **Codex** — when Working is enabled, the app looks for task start and stop markers in recent local session files. It reads a bounded portion of changed files on this Mac. No chat text is saved by Better Notifs or uploaded. This is a working indicator only. Older sessions and changes to the log format may be missed.
+- **Apple Music** — Open the Music app, then click Connect beside Apple Music and allow Automation. Better Notifs reads the title, artist and available cover art directly from Music. When multiple sources are active, playing media takes priority over paused media. The most recently active player wins a tie.
+- **Live waveform** — The seven bars measure separate frequency bands from bass to treble and use the artwork’s colors. They settle when playback pauses. Live levels require system audio recording permission on macOS 14.2 or later. If an app or protected stream does not provide audio, the bars stay flat.
 - **Spotify and browser audio** — Spotify connects automatically when already authorized. Otherwise click **Connect** and allow Spotify automation. Allow system audio recording for live levels. Audio samples stay in memory. Other tabs in the same browser may influence the meter. Artwork requests go to the corresponding image servers.
 
 Playback takes priority over the Codex companion. If a YouTube tab was open during extension setup, reload it once. The overlay follows the pointer between displays and supports native full-screen Spaces. Exclusive or protected video modes may differ.
@@ -52,7 +54,7 @@ cd Better-Notifs
 open "Better Notifs.app"
 ```
 
-The build runs the Rust tests and signs the app locally. See [Getting Started](Getting%20Started.txt) for browser fixtures, native messaging tests, and an interactive full-screen test. Source changes can cause macOS to request permissions again.
+The build runs the Rust tests and signs the app locally. Run `Source/Tests/media.sh` to verify the seven frequency bands, playback routing and Apple Music commands without opening a player. See [Getting Started](Getting%20Started.txt) for browser fixtures, native messaging tests, and an interactive full-screen test. Source changes can cause macOS to request permissions again.
 
 ## License
 

@@ -67,22 +67,6 @@ pub extern "C" fn drop_step(now:f64,event:i32,duration:f64,show:i32)->i32{
 #[test]fn takeover(){let mut s=State::default();for (t,e,m,r) in [(1.,0,true,1),(2.,2,true,2),(3.,2,true,2),(5.1,0,true,1),(6.,3,false,3),(7.,4,true,4),(11.,0,false,0)]{assert_eq!(s.step(t,e,3.,m),r)}}
 #[test]fn transient_stop(){let mut s=State::default();for (t,e,r) in [(1.,5,0),(2.,6,0),(2.6,5,0),(3.,6,0),(4.,6,2),(9.,6,0),(10.,5,0),(11.,7,0),(12.,6,0)]{assert_eq!(s.step(t,e,3.,false),r)}}
 
-use std::sync::atomic::{AtomicU32,Ordering};
-static LEVEL:AtomicU32=AtomicU32::new(0);
-#[no_mangle]
-pub unsafe extern "C" fn bn_samples(ptr:*const f32,n:usize){
- if ptr.is_null() || n==0 {return}
- let x=std::slice::from_raw_parts(ptr,n);
- let rms=(x.iter().map(|v|v*v).sum::<f32>()/(n as f32)).sqrt();
- if rms.is_finite(){LEVEL.fetch_max(rms.clamp(0.,1.).to_bits(),Ordering::Relaxed);}
-}
-#[no_mangle]
-pub extern "C" fn bn_level()->f32{f32::from_bits(LEVEL.swap(0,Ordering::Relaxed))}
-#[test]fn audio_meter(){
- let x=[0.25f32,-0.25,0.25,-0.25];
- unsafe{bn_samples(x.as_ptr(),x.len())}
- assert_eq!(bn_level(),0.25);assert_eq!(bn_level(),0.);
-}
 use std::os::unix::net::UnixDatagram;
 fn channel_path(key:&str)->Option<std::path::PathBuf>{
     if key.len()!=16 || !key.bytes().all(|b|b.is_ascii_hexdigit()){return None}
