@@ -11,7 +11,7 @@ print(id)
 assert id in Path('Source/main.swift').read_text()
 def run(arg,data):
  return subprocess.check_output(['Better Notifs.app/Contents/MacOS/bn-bridge',arg],input=data,env=dict(os.environ,HOME=str(root)))
-for arg in ['finished','question','permission']:
+for arg in ['finished','question','permission','failed']:
  assert run(arg,b'{}')==b''
 (base/'media-active').touch()
 for kind in ['youtube','paused','finished']:
@@ -19,7 +19,7 @@ for kind in ['youtube','paused','finished']:
  assert run('chrome-extension://'+id+'/',struct.pack('<I',len(data))+data)==b'\x02\0\0\0{}'
 msgs=[json.load(open(f))['kind'] for f in (base/'Inbox').glob('*.json')]
 print(msgs)
-assert sorted(msgs)==sorted(['finished','question','permission','youtube','paused','finished'])
+assert sorted(msgs)==sorted(['finished','question','permission','failed','youtube','paused','finished'])
 
 # Exercise the native port, including command ordering and cleanup on tab close.
 import socket,time
@@ -42,3 +42,7 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
         port.stdin.close()
         assert port.wait(timeout=3)==0 and not path.exists()
 print("PASS native playback commands")
+
+session="5b94b6ad-5c45-4f35-bb21-21ea03fa69b7"
+run('failed',json.dumps(dict(session_id=session,prompt="private")).encode())
+assert {"session":session,"kind":"failed"} in [json.load(open(f)) for f in (base/'Inbox').glob('*.json')]

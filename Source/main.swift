@@ -13,7 +13,7 @@ let tangerine=Color(red:1,green:0.59,blue:0.24)
 let sounds=["Glass","Tink","Ping","Pop","Purr","Submarine","Bottle","Blow","Frog","Funk","Hero","Morse","Sosumi","Basso"]
 typealias Dict=[String:Any]
 func json(_ obj:Any)throws->Data {try JSONSerialization.data(withJSONObject:obj,options:[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes])}
-let hookSpecs=[("UserPromptSubmit","","working"),("Stop","","finished"),("PreToolUse","AskUserQuestion","question"),("Notification","permission_prompt|elicitation_dialog|agent_needs_input","permission")]
+let hookSpecs=[("UserPromptSubmit","","working"),("Stop","","finished"),("StopFailure","","failed"),("Interrupt","","idle"),("PreToolUse","AskUserQuestion","question"),("Notification","permission_prompt|elicitation_dialog|agent_needs_input","permission")]
 func hookCommand(_ event:String)->String{"\"$HOME/Library/Application Support/Better Notifs/bn-bridge\" "+event}
 func config(_ url:URL,enabled:Bool)throws {
  let original=fm.fileExists(atPath:url.path) ? try Data(contentsOf:url):nil
@@ -211,19 +211,19 @@ struct IslandView:View{
  @State var palette:[Color]=[.white,.gray]
  var body:some View{
   let d=state.content
-  let expandedHeight=state.notch+(d.kind==1 || d.kind==5 ? state.extra:34)
+  let expandedHeight=state.notch+(d.kind==1 || d.kind==5 || d.kind==9 ? state.extra:34)
   let height=state.open ? expandedHeight:max(12,state.notch)
   ZStack(alignment:.top){
    Color(.sRGB,white:0,opacity:1)
    HStack(spacing:7){
-    if d.kind==5 {Companion(name:d.mascot).frame(width:34,height:34)}else if d.kind==1 {Cover(d:d,palette:$palette)}else{Image(systemName:d.icon).font(.system(size:12,weight:.bold)).foregroundStyle(d.color)}
+    if d.kind==5 || d.kind==9 {Companion(name:d.mascot+(d.kind==9 ? "Failed":"")).frame(width:34,height:34)}else if d.kind==1 {Cover(d:d,palette:$palette)}else{Image(systemName:d.icon).font(.system(size:12,weight:.bold)).foregroundStyle(d.color)}
     VStack(alignment:.leading,spacing:1){
      Text(d.title).font(.system(size:13,weight:.semibold)).foregroundStyle(.white).minimumScaleFactor(d.kind==1 ? 1:0.74)
      if !d.detail.isEmpty{Text(d.detail).font(.system(size:11)).foregroundStyle(.white.opacity(0.66))}
     }.lineLimit(1)
     if d.kind==5 {WorkingDots()}
     if d.kind==1 {Spacer(minLength:0);Waves(meter:state.meter,colors:palette)}
-   }.padding(.horizontal,21).frame(width:state.width,height:d.kind==1 || d.kind==5 ? 40:28).padding(.top,state.notch).opacity(state.visible ? 1:0)
+   }.padding(.horizontal,21).frame(width:state.width,height:d.kind==1 || d.kind==5 || d.kind==9 ? 40:28).padding(.top,state.notch).opacity(state.visible ? 1:0)
    if d.kind==1 && !d.spotify && d.duration>0 {
     VideoProgress(d:d).padding(.horizontal,26).padding(.top,state.notch+38).opacity(state.visible ? 1:0)
    }
@@ -260,6 +260,25 @@ final class Model: NSObject,ObservableObject{
  @Published var mascot=defaults.string(forKey:"mascot") ?? "Goose" {didSet{defaults.set(mascot,forKey:"mascot");refresh()}}
  var jobs=[String:Date](),codexBusy=false,checking=false,demoJob=false
  let codex=CodexActivity()
+ var retrying=Set<String>(),checkingRetry=false
+ var started=[String:Date]()
+ func scanRetries(){
+  guard !checkingRetry,connected,!isTest,!started.isEmpty else{return}
+  checkingRetry=true
+  let turns=started
+  DispatchQueue.global(qos:.utility).async{
+   let results=ClaudeRetry.scan(turns)
+   DispatchQueue.main.async{
+    self.checkingRetry=false
+    for (key,state) in results where self.started[key]==turns[key] {
+     if state == .retry {self.retrying.insert(key)}else{self.retrying.remove(key)}
+     if state == .failed {
+      self.started[key]=nil;self.jobs[key]=nil;self.refresh(9)
+     }
+    }
+   }
+  }
+ }
  var isTest:Bool{ProcessInfo.processInfo.environment["BN_TEST_ROOT"] != nil}
  func demoActivity(){
   demoJob=true;refresh()
@@ -394,10 +413,17 @@ final class Model: NSObject,ObservableObject{
     if focus=="yes" {youtubeFocus[browser]=(id,date)}
     else if focus=="no" && youtubeFocus[browser]?.0==id {youtubeFocus[browser]=nil}
    }
-   let source=msg["id"]==nil ? "code":id
-   if ["finished","idle","question","permission"].contains(kind){jobs[source]=nil}
+   let session=UUID(uuidString:msg["session"] ?? "")?.uuidString.lowercased()
+   let source=msg["id"]==nil ? "code"+(session ?? ""):id
+   if session != nil && msg["id"]==nil {
+    if kind=="working" {started[source]=date}
+    if ["finished","idle","failed"].contains(kind){started[source]=nil}
+    retrying.remove(source)
+   }
+   if ["finished","idle","question","permission","failed"].contains(kind){jobs[source]=nil}
    switch kind{
-   case "working":jobs[source]=Date().addingTimeInterval(source=="code" ? 1800:35)
+   case "working":jobs[source]=Date().addingTimeInterval(msg["id"]==nil ? 1800:35)
+   case "failed":refresh(9)
    case "finished":refresh(2)
    case "question":refresh(3)
    case "permission":refresh(4)
@@ -425,6 +451,7 @@ final class Model: NSObject,ObservableObject{
   island.track(NSEvent.mouseLocation,hover || (verifyVideo && !videos.isEmpty))
   if ticks%3==1 && (hidePlayer || hideAlerts || hideSource || isTest) {updateContext()}
   if ticks%3==0{consume()}
+  if ticks%15==0{scanRetries()}
   if ticks%15==1 && !checking && activity != 0 && !isTest {
    checking=true
    DispatchQueue.global(qos:.utility).async{
@@ -477,11 +504,13 @@ final class Model: NSObject,ObservableObject{
   let hidden=rules.hidesMedia(fullScreen:fullScreen,spotify:media.spotify,app:frontID,browser:media.browser,youtubeActive:viewing)
   let show=(testMedia || (media.kind==1 && (mode==2 || (mode==1 && hover)))) && !hidden
   jobs=jobs.filter{$0.value>Date()}
+  started=started.filter{$0.value.timeIntervalSinceNow > -1800}
+  retrying.formIntersection(started.keys)
   let working=demoJob || (!testMedia && (codexBusy || !jobs.isEmpty) && (activity==2 || (activity==1 && hover)))
   // Only an eligible Claude job can take over playback. Codex stays secondary.
   let claudeFirst=preferClaude && !jobs.isEmpty
   if working && (!show || demoJob || claudeFirst) {
-   let label=demoJob || !jobs.isEmpty ? "Claude working":"Codex working"
+   let label = !demoJob && !retrying.isDisjoint(with:jobs.keys) ? "Claude retrying" : (demoJob || !jobs.isEmpty ? "Claude working":"Codex working")
    media=Display(kind:5,title:label,mascot:mascot)
   }
   let k=step(ProcessInfo.processInfo.systemUptime,e,3.8,(show || working) ? 1:0)
@@ -491,6 +520,7 @@ final class Model: NSObject,ObservableObject{
   prev=k
   if suppressedAlert {island.show(show || working ? media:Display());return}
   switch k{
+  case 9:island.show(Display(kind:9,title:"Claude failed.",mascot:mascot))
   case 2:island.show(Display(kind:k,title:"Claude finished."))
   case 3:island.show(Display(kind:k,title:"Claude has a question."))
   case 4:island.show(Display(kind:k,title:"Claude needs permission."))
@@ -632,7 +662,7 @@ class App:NSObject,NSApplicationDelegate{
   item.button?.setAccessibilityLabel("Better Notifs")
   item.isVisible=true
   let menu=NSMenu()
-  for (label,sel,key) in [("Open Better Notifs",#selector(show),","),("Preview alert",#selector(preview),""),("Quit Better Notifs",#selector(quit),"q")]{let it=menu.addItem(withTitle:label,action:sel,keyEquivalent:key);it.target=self}
+  for (label,sel,key) in [("Open Better Notifs",#selector(show),","),("Preview alert",#selector(preview),""),("Preview failure",#selector(previewFailure),""),("Quit Better Notifs",#selector(quit),"q")]{let it=menu.addItem(withTitle:label,action:sel,keyEquivalent:key);it.target=self}
   item.menu=menu
   let bar=NSMenu()
   let applicationMenu=NSMenu(title:"Better Notifs")
@@ -687,6 +717,7 @@ class App:NSObject,NSApplicationDelegate{
   if window.isMiniaturized {window.deminiaturize(nil)}
   window.makeKeyAndOrderFront(nil)
  }
+ @objc func previewFailure(){model.refresh(9)}
  @objc func preview(){model.demo()}
  @objc func quit(){NSApp.terminate(nil)}
 }
@@ -705,7 +736,7 @@ func runTests(_ model:Model){
  }
  print("PASS automatic setup and repeat registration",Browser.all.count)
  let hooked=try! String(contentsOf:url,encoding:.utf8)
- precondition(hooked.components(separatedBy:"bn-bridge").count==5)
+ precondition(hooked.components(separatedBy:"bn-bridge").count==hookSpecs.count+1)
  try! config(url,enabled:false)
  precondition(tryEqual(url,test))
  print("PASS hook install, idempotency, removal and preservation")
@@ -721,6 +752,14 @@ func runTests(_ model:Model){
   precondition(view.fittingSize==NSSize(width:204,height:29))
  }
  print("PASS fixed control bounds for Off, On hover and Always")
+ let retry=Data(#"{"type":"system","subtype":"api_error","retryAttempt":9,"maxRetries":10,"timestamp":"2026-12-17T09:08:09.000Z"}"#.utf8)
+ let final=Data(#"{"type":"assistant","isApiErrorMessage":true,"timestamp":"2026-12-17T09:08:44.000Z"}"#.utf8)
+ let recovered=Data(#"{"type":"assistant","timestamp":"2026-12-17T09:08:44.000Z"}"#.utf8)
+ precondition(ClaudeRetry.status(retry,since:.distantPast) == .retry)
+ precondition(ClaudeRetry.status(retry+Data([10])+final,since:.distantPast) == .failed)
+ precondition(ClaudeRetry.status(retry+Data([10])+recovered,since:.distantPast) == .normal)
+ precondition(ClaudeRetry.status(final,since:.distantFuture) == .normal)
+ print("PASS retry, recovery, terminal error and stale event filtering")
  let fixture=Island()
  fixture.open=true;fixture.visible=true
  fixture.content=Display(kind:1,title:"Night Walk",detail:"Sample clip",channel:"0123456789abcdef",paused:true,position:42,duration:100)
@@ -841,7 +880,7 @@ func runTests(_ model:Model){
   model.demoActivity()
   DispatchQueue.main.asyncAfter(deadline:.now()+0.8){
    precondition(model.island.content.kind==5 && model.island.open)
-   for name in ["Goose","Duck","Frog"]{
+   for name in ["Goose","Duck","Frog","GooseFailed","DuckFailed","FrogFailed"]{
     let u=Bundle.main.url(forResource:name,withExtension:"gif",subdirectory:"Animations")!
     let rep=NSBitmapImageRep(data:try! Data(contentsOf:u))!
     precondition((rep.value(forProperty:.frameCount) as? Int ?? 0)>1 && rep.hasAlpha)
@@ -850,7 +889,21 @@ func runTests(_ model:Model){
    let stop=Data(#"{"type":"event_msg","payload":{"type":"task_complete"}}"#.utf8)
    precondition(CodexActivity.status(start,previous:false) && !CodexActivity.status(stop,previous:true))
    print("PASS working animation, transparent GIFs and Codex activity")
-   NSApp.terminate(nil)
+   model.demoJob=false;model.hideAlerts=false
+   model.jobs["code"]=Date().addingTimeInterval(60)
+   try! json(["kind":"failed"]).write(to:inbox.appendingPathComponent("failure-0.json"))
+   model.consume()
+   precondition(model.jobs["code"]==nil && model.island.target.kind==9 && model.island.target.mascot==model.mascot)
+   print("PASS failed turn clears working and selects failure companion")
+   DispatchQueue.main.asyncAfter(deadline:.now()+0.85) {
+    precondition(model.island.content.kind==9 && model.island.visible)
+    let view=model.island.panel.contentView!
+    let bitmap=view.bitmapImageRepForCachingDisplay(in:view.bounds)!
+    view.cacheDisplay(in:view.bounds,to:bitmap)
+    try! bitmap.representation(using:.png,properties:[:])!.write(to:support.appendingPathComponent("failed.png"))
+    print("PASS failure alert visible")
+    NSApp.terminate(nil)
+   }
   }
  }
 }

@@ -11,9 +11,16 @@ fn main()->io::Result<()> {
         if n>16384{return Ok(())}
         let mut body=vec![0;n]; input.read_exact(&mut body)?;body
     } else {
-        if !matches!(arg.as_str(),"finished"|"question"|"permission"|"working"|"idle"){return Ok(())}
+        if !matches!(arg.as_str(),"finished"|"question"|"permission"|"working"|"idle"|"failed"){return Ok(())}
+        // Keep only the UUID needed to match a turn to local retry events.
+        let mut prefix=Vec::new();
+        (&mut input).take(4096).read_to_end(&mut prefix)?;
         io::copy(&mut input,&mut io::sink())?;
-        format!(r#"{{"kind":"{}"}}"#,arg).into_bytes()
+        let text=String::from_utf8_lossy(&prefix);
+        let session=text.split_once("\"session_id\"").and_then(|(_,v)|v.trim_start().strip_prefix(':'))
+            .and_then(|v|v.trim_start().strip_prefix('"')).and_then(|v|v.split_once('"')).map(|(id,_)|id)
+            .filter(|id|id.len()==36 && id.bytes().all(|b|b.is_ascii_hexdigit() || b==b'-')).unwrap_or("");
+        format!(r#"{{"kind":"{}","session":"{}"}}"#,arg,session).into_bytes()
     };
     if browser {
         if let Some(key)=std::str::from_utf8(&bytes).ok().and_then(|v|v.strip_prefix("\"controls-")).and_then(|v|v.strip_suffix('"')){
@@ -32,9 +39,9 @@ fn main()->io::Result<()> {
     if browser {io::stdout().write_all(b"\x02\0\0\0{}")?}
     Ok(())
 }
-// 0 hidden, 1 player, 2 finished, 3 question, 4 permission
+// 0 hidden, 1 player, 2 finished, 3 question, 4 permission, 9 Claude Code failure
 #[derive(Default)]
-struct State {alert:i32,until:f64,last:[f64;5],busy:bool,quiet:f64}
+struct State {alert:i32,until:f64,last:[f64;10],busy:bool,quiet:f64}
 impl State {
  fn step(&mut self, now:f64,event:i32,duration:f64,show:bool)->i32{
     let mut e=event;
@@ -45,7 +52,7 @@ impl State {
       7=>{self.busy=false;self.quiet=0.},
       _=>()
     }
-    if (2..=4).contains(&e) && (self.last[e as usize]==0. || now-self.last[e as usize]>1.5){
+    if matches!(e,2..=4|9) && (self.last[e as usize]==0. || now-self.last[e as usize]>1.5){
         self.last[e as usize]=now;self.alert=e;self.until=now+duration;
     }
     if now<self.until {self.alert} else {show as i32}
@@ -104,4 +111,11 @@ fn controls(key:&str)->io::Result<()>{
     let _=io::copy(&mut io::stdin().lock(),&mut io::sink());
     let _=fs::remove_file(path);
     Ok(())
+}
+
+#[test]fn failed_turn(){
+ let mut s=State::default();
+ assert_eq!(s.step(1.,9,3.8,true),9);
+ assert_eq!(s.step(2.,0,3.8,true),9);
+ assert_eq!(s.step(5.,0,3.8,true),1);
 }

@@ -12,10 +12,15 @@ struct Companion: NSViewRepresentable {
         return v
     }
     func updateNSView(_ view: NSImageView, context: Context) {
-        if view.identifier?.rawValue != name {
-            view.identifier = NSUserInterfaceItemIdentifier(name)
+        let key=name+(reduceMotion ? "-still":"")
+        if view.identifier?.rawValue != key {
+            view.identifier = NSUserInterfaceItemIdentifier(key)
             if let url = Bundle.main.url(forResource: name, withExtension: "gif", subdirectory: "Animations") {
-                view.image = NSImage(contentsOf: url)
+                if reduceMotion && name.hasSuffix("Failed"),
+                   let source=CGImageSourceCreateWithURL(url as CFURL,nil),
+                   let last=CGImageSourceCreateImageAtIndex(source,CGImageSourceGetCount(source)-1,nil) {
+                    view.image=NSImage(cgImage:last,size:.zero)
+                } else {view.image = NSImage(contentsOf: url)}
             }
         }
         view.animates = !reduceMotion
@@ -79,5 +84,47 @@ final class CodexActivity {
         }
         cache=next
         return next.values.contains{$0.1}
+    }
+}
+
+// Claude Code emits StopFailure only after retries are exhausted. Read a
+// bounded tail only for a session ID received from our own prompt hook.
+enum ClaudeRetry {
+    case retry, failed, normal
+    static func status(_ data:Data,since:Date)->ClaudeRetry {
+        let dates=ISO8601DateFormatter()
+        dates.formatOptions=[.withInternetDateTime,.withFractionalSeconds]
+        for line in data.split(separator:10).reversed() {
+            let prefix=String(decoding:line.prefix(512),as:UTF8.self)
+            guard prefix.contains("\"type\":\"system\"") || prefix.contains("\"type\":\"assistant\"") || prefix.contains("\"type\":\"user\"") else{continue}
+            guard let item=try? JSONSerialization.jsonObject(with:Data(line)) as? Dict,
+                  item["isSidechain"] as? Bool != true,
+                  let stamp=item["timestamp"] as? String,let time=dates.date(from:stamp),time>=since else{continue}
+            if item["type"] as? String=="system",item["subtype"] as? String=="api_error",item["retryAttempt"] is Int {return .retry}
+            if item["type"] as? String=="assistant" {return item["isApiErrorMessage"] as? Bool==true ? .failed:.normal}
+            if item["type"] as? String=="user" {return .normal}
+        }
+        return .normal
+    }
+    static func scan(_ turns:[String:Date])->[String:ClaudeRetry] {
+        let root=home.appendingPathComponent(".claude/projects")
+        guard let dirs=try? fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil) else{return [:]}
+        var results=[String:ClaudeRetry]()
+        for (key,start) in turns {
+            let id=String(key.dropFirst(4))
+            guard UUID(uuidString:id) != nil else{continue}
+            for dir in dirs {
+                let url=dir.appendingPathComponent(id+".jsonl")
+                guard let info=try? url.resourceValues(forKeys:[.contentModificationDateKey,.isRegularFileKey,.isSymbolicLinkKey]),
+                      info.isRegularFile==true,info.isSymbolicLink != true,let date=info.contentModificationDate,date>=start,
+                      let file=try? FileHandle(forReadingFrom:url) else{continue}
+                defer{try? file.close()}
+                guard let end=try? file.seekToEnd() else{continue}
+                try? file.seek(toOffset:end>65536 ? end-65536:0)
+                if let data=try? file.read(upToCount:65536){results[key]=status(data,since:start)}
+                break
+            }
+        }
+        return results
     }
 }
