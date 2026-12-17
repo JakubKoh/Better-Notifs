@@ -262,19 +262,51 @@ final class Model: NSObject,ObservableObject{
  let codex=CodexActivity()
  var retrying=Set<String>(),checkingRetry=false
  var started=[String:Date]()
+ var retryBannerUntil=Date.distantPast
+ var retryPoll=Date()
+ var failureTimes=[String:Date]()
+ func applyRetry(_ state:ClaudeRetry,key:String){
+  if state == .retry {
+   if retrying.insert(key).inserted {
+    retryBannerUntil=Date().addingTimeInterval(3.8)
+    if !isTest && Date().timeIntervalSince(lastSound)>1.5 {play();lastSound=Date()}
+   }
+  } else {
+   retrying.remove(key)
+   if state == .failed {started[key]=nil;jobs[key]=nil;failureTimes[key]=Date();refresh(9)}
+  }
+ }
+ func recoverRetries(){
+  guard connected,!isTest else{return}
+  let active=ClaudeRetry.activeCLI()
+  // Monitor existing sessions without displaying stale busy flags.
+  for (key,result) in ClaudeRetry.scan(active) where result.0 != .failed {
+   started[key]=active[key]
+   if result.0 == .retry {
+    jobs[key]=active[key]?.addingTimeInterval(1800)
+    applyRetry(.retry,key:key)
+   }
+  }
+ }
  func scanRetries(){
   guard !checkingRetry,connected,!isTest,!started.isEmpty else{return}
   checkingRetry=true
   let turns=started
+  let since=max(retryPoll.addingTimeInterval(-1),Date().addingTimeInterval(-8))
+  retryPoll=Date()
+  failureTimes=failureTimes.filter{$0.value>=since}
   DispatchQueue.global(qos:.utility).async{
-   let results=ClaudeRetry.scan(turns)
+   let results=ClaudeRetry.scan(turns,since:since)
    DispatchQueue.main.async{
     self.checkingRetry=false
-    for (key,state) in results where self.started[key]==turns[key] {
-     if state == .retry {self.retrying.insert(key)}else{self.retrying.remove(key)}
-     if state == .failed {
-      self.started[key]=nil;self.jobs[key]=nil;self.refresh(9)
+    for (key,(state,failure)) in results {
+     if let failure,failure > (self.failureTimes[key] ?? .distantPast) {
+      self.failureTimes[key]=failure
+      if state != .failed || self.started[key] != turns[key] {self.refresh(9)}
      }
+     guard self.started[key]==turns[key] else{continue}
+     if state == .retry {self.jobs[key]=turns[key]?.addingTimeInterval(1800)}
+     self.applyRetry(state,key:key)
     }
    }
   }
@@ -332,6 +364,7 @@ final class Model: NSObject,ObservableObject{
   island.meter.failure={ [weak self] in self?.notice="Waveform unavailable. Check System Audio Recording permission and restart playback." }
   heartbeat()
   prepare()
+  recoverRetries()
   access=AXIsProcessTrusted()
   DistributedNotificationCenter.default().addObserver(self,selector:#selector(spotify(_:)),name:NSNotification.Name("com.spotify.client.PlaybackStateChanged"),object:nil,suspensionBehavior:.deliverImmediately)
   Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){[weak self] _ in self?.tick()}
@@ -423,7 +456,7 @@ final class Model: NSObject,ObservableObject{
    if ["finished","idle","question","permission","failed"].contains(kind){jobs[source]=nil}
    switch kind{
    case "working":jobs[source]=Date().addingTimeInterval(msg["id"]==nil ? 1800:35)
-   case "failed":refresh(9)
+   case "failed":failureTimes[source]=Date();refresh(9)
    case "finished":refresh(2)
    case "question":refresh(3)
    case "permission":refresh(4)
@@ -510,10 +543,13 @@ final class Model: NSObject,ObservableObject{
   // Only an eligible Claude job can take over playback. Codex stays secondary.
   let claudeFirst=preferClaude && !jobs.isEmpty
   if working && (!show || demoJob || claudeFirst) {
-   let label = !demoJob && !retrying.isDisjoint(with:jobs.keys) ? "Claude retrying" : (demoJob || !jobs.isEmpty ? "Claude working":"Codex working")
+   let label = demoJob || !jobs.isEmpty ? "Claude working":"Codex working"
    media=Display(kind:5,title:label,mascot:mascot)
   }
-  let k=step(ProcessInfo.processInfo.systemUptime,e,3.8,(show || working) ? 1:0)
+  let retryVisible = !demoJob && !testMedia && !retrying.isDisjoint(with:jobs.keys)
+      && !(hideAlerts && fullScreen) && (retryBannerUntil>Date() || (working && (!show || claudeFirst)))
+  if retryVisible {media=Display(kind:9,title:"Claude retrying",mascot:mascot)}
+  let k=step(ProcessInfo.processInfo.systemUptime,e,3.8,(show || working || retryVisible) ? 1:0)
   if k>=2 && (prev != k || (e==k && Date().timeIntervalSince(lastSound)>1.5)){play();lastSound=Date()}
   if k<2 || k != prev || e==k {suppressedAlert=false}
   if k>=2 && fullScreen && hideAlerts {suppressedAlert=true}
@@ -759,7 +795,20 @@ func runTests(_ model:Model){
  precondition(ClaudeRetry.status(retry+Data([10])+final,since:.distantPast) == .failed)
  precondition(ClaudeRetry.status(retry+Data([10])+recovered,since:.distantPast) == .normal)
  precondition(ClaudeRetry.status(final,since:.distantFuture) == .normal)
- print("PASS retry, recovery, terminal error and stale event filtering")
+ let request=Data(#"{"type":"api-request","querySource":"repl_main_thread","requestDigest":"one","timestamp":"2026-12-17T09:21:51.403Z"}"#.utf8)
+ let repeated=Data(#"{"type":"api-request","querySource":"repl_main_thread","requestDigest":"one","timestamp":"2026-12-17T09:22:27.986Z"}"#.utf8)
+ let different=Data(#"{"type":"api-request","querySource":"repl_main_thread","requestDigest":"two","timestamp":"2026-12-17T09:22:27.986Z"}"#.utf8)
+ let nl=Data([10])
+ precondition(ClaudeRetry.status(request+nl+different,since:.distantPast) == .normal)
+ precondition(ClaudeRetry.status(request+nl+recovered+nl+repeated,since:.distantPast) == .normal)
+ precondition(ClaudeRetry.status(request+nl+repeated,since:.distantPast) == .retry)
+ precondition(ClaudeRetry.status(request+nl+repeated+nl+final,since:.distantPast) == .failed)
+ let queued=Data(#"{"type":"user","timestamp":"2026-12-17T09:22:44.077Z"}"#.utf8)
+ let handoff=final+nl+queued
+ precondition(ClaudeRetry.status(handoff,since:.distantPast) == .normal)
+ precondition(ClaudeRetry.recentFailure(handoff,since:.distantPast) != nil)
+ precondition(ClaudeRetry.recentFailure(handoff,since:.distantFuture) == nil)
+ print("PASS interactive retries, queued prompt, recovery, terminal error and stale event filtering")
  let fixture=Island()
  fixture.open=true;fixture.visible=true
  fixture.content=Display(kind:1,title:"Night Walk",detail:"Sample clip",channel:"0123456789abcdef",paused:true,position:42,duration:100)
@@ -891,6 +940,15 @@ func runTests(_ model:Model){
    print("PASS working animation, transparent GIFs and Codex activity")
    model.demoJob=false;model.hideAlerts=false
    model.jobs["code"]=Date().addingTimeInterval(60)
+   model.started["code"]=Date()
+   model.applyRetry(.retry,key:"code");model.refresh()
+   precondition(model.island.target.kind==9 && model.island.target.title=="Claude retrying")
+   let until=model.retryBannerUntil
+   model.applyRetry(.retry,key:"code")
+   precondition(model.retryBannerUntil==until)
+   model.applyRetry(.normal,key:"code");model.refresh()
+   precondition(model.island.target.kind != 9)
+   print("PASS retry animation, deduplication and recovery")
    try! json(["kind":"failed"]).write(to:inbox.appendingPathComponent("failure-0.json"))
    model.consume()
    precondition(model.jobs["code"]==nil && model.island.target.kind==9 && model.island.target.mascot==model.mascot)

@@ -8,9 +8,9 @@ Working defaults to On hover. Pick Goose, Duck or Frog, then use the play button
 
 Choose file lets you pick a local sound. Keep that file in place. To test it, click the small play button.
 
-Claude Code shows “Claude retrying” while it retries a request. If the turn ends with an API error, “Claude failed.” appears with the selected animal’s flop animation. Stopping a turn yourself clears the indicator. Choose Preview failure from the menu bar checkmark to try it.
+Better Notifs plays the flop animation and shows “Claude retrying” once per retry sequence. It recognizes explicit retry events and repeated identical main-thread API requests without a response. If the turn ends with an API error, “Claude failed.” appears with the selected animal’s flop animation. Stopping a turn yourself clears the indicator. Choose Preview failure from the menu bar checkmark to try it.
 
-For retry detection, Better Notifs checks up to 64 KB at the end of the active Claude Code session log on this Mac. It uses the session ID and event metadata. No conversation text is saved or sent by Better Notifs. Retry detection depends on the local log format. The StopFailure hook handles final failures independently.
+For retry detection, Better Notifs checks up to 64 KB at the end of the active Claude Code session log on this Mac. On launch it also checks busy local CLI sessions to recover a retry already in progress. It uses the session ID and event metadata. No conversation text is saved or sent by Better Notifs. Retry detection depends on the local log format. The StopFailure hook handles final failures independently.
 
 VISIBILITY
 

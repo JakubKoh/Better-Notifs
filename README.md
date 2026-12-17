@@ -15,9 +15,9 @@ Requires macOS 13 or later on Apple silicon. Live audio levels require macOS 14.
 3. **Now Playing** defaults to **On hover** and remembers your choice. Choose **On hover** or **Always** for artwork, title, artist or channel, and audio levels that pick up colors from the artwork.
 4. Use the green macOS window button for full screen. Closing settings keeps the app running. Click its Dock icon or select Open Better Notifs from the menu bar checkmark to reopen it.
 
-Claude Code shows “Claude retrying” while it retries a request. If the turn ends with an API error, “Claude failed.” appears with the selected animal’s flop animation. Stopping a turn yourself clears the indicator. Choose Preview failure from the menu bar checkmark to try it.
+Better Notifs plays the flop animation and shows “Claude retrying” once per retry sequence. It recognizes explicit retry events and repeated identical main-thread API requests without a response. If the turn ends with an API error, “Claude failed.” appears with the selected animal’s flop animation. Stopping a turn yourself clears the indicator. Choose Preview failure from the menu bar checkmark to try it.
 
-For retry detection, Better Notifs checks up to 64 KB at the end of the active Claude Code session log on this Mac. It uses the session ID and event metadata. No conversation text is saved or sent by Better Notifs. Retry detection depends on the local log format. The StopFailure hook handles final failures independently.
+For retry detection, Better Notifs checks up to 64 KB at the end of the active Claude Code session log on this Mac. On launch it also checks busy local CLI sessions to recover a retry already in progress. It uses the session ID and event metadata. No conversation text is saved or sent by Better Notifs. Retry detection depends on the local log format. The StopFailure hook handles final failures independently.
 
 ## Visibility
 

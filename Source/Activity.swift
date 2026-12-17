@@ -88,28 +88,70 @@ final class CodexActivity {
 }
 
 // Claude Code emits StopFailure only after retries are exhausted. Read a
-// bounded tail only for a session ID received from our own prompt hook.
+// bounded tail for a hooked turn or a live CLI session recovering on launch.
 enum ClaudeRetry {
     case retry, failed, normal
     static func status(_ data:Data,since:Date)->ClaudeRetry {
         let dates=ISO8601DateFormatter()
         dates.formatOptions=[.withInternetDateTime,.withFractionalSeconds]
+        var digest:String?
         for line in data.split(separator:10).reversed() {
-            let prefix=String(decoding:line.prefix(512),as:UTF8.self)
-            guard prefix.contains("\"type\":\"system\"") || prefix.contains("\"type\":\"assistant\"") || prefix.contains("\"type\":\"user\"") else{continue}
             guard let item=try? JSONSerialization.jsonObject(with:Data(line)) as? Dict,
                   item["isSidechain"] as? Bool != true,
                   let stamp=item["timestamp"] as? String,let time=dates.date(from:stamp),time>=since else{continue}
-            if item["type"] as? String=="system",item["subtype"] as? String=="api_error",item["retryAttempt"] is Int {return .retry}
-            if item["type"] as? String=="assistant" {return item["isApiErrorMessage"] as? Bool==true ? .failed:.normal}
-            if item["type"] as? String=="user" {return .normal}
+            switch item["type"] as? String {
+            case "api-request":
+                // Interactive Claude can buffer api_error until the turn ends.
+                // A repeated main-thread request with no intervening response
+                // is a retry, never proof that the turn has failed.
+                guard item["querySource"] as? String=="repl_main_thread",
+                      let current=item["requestDigest"] as? String,!current.isEmpty else{continue}
+                if let digest {return digest==current ? .retry:.normal}
+                digest=current
+            case "system":
+                if item["subtype"] as? String=="api_error",item["retryAttempt"] is Int {return .retry}
+            case "assistant":
+                return digest==nil && item["isApiErrorMessage"] as? Bool==true ? .failed:.normal
+            case "user":return .normal
+            default:continue
+            }
         }
         return .normal
     }
-    static func scan(_ turns:[String:Date])->[String:ClaudeRetry] {
+
+    // A queued prompt may already be the newest record by the next poll.
+    // Report the earlier failure separately so it cannot clear the new turn.
+    static func recentFailure(_ data:Data,since:Date)->Date? {
+        let marker=Data("\"isApiErrorMessage\"".utf8)
+        guard data.range(of:marker) != nil else{return nil}
+        let dates=ISO8601DateFormatter()
+        dates.formatOptions=[.withInternetDateTime,.withFractionalSeconds]
+        for line in data.split(separator:10).reversed() where line.range(of:marker) != nil {
+            if let item=try? JSONSerialization.jsonObject(with:Data(line)) as? Dict,
+               item["type"] as? String=="assistant",item["isSidechain"] as? Bool != true,
+               item["isApiErrorMessage"] as? Bool==true,let s=item["timestamp"] as? String,
+               let date=dates.date(from:s),date>=since {return date}
+        }
+        return nil
+    }
+    static func activeCLI()->[String:Date] {
+        let folder=home.appendingPathComponent(".claude/sessions")
+        var turns=[String:Date]()
+        for url in (try? fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil)) ?? [] where url.pathExtension=="json" {
+            guard let pid=Int32(url.deletingPathExtension().lastPathComponent),pid>0,kill(pid,0)==0,
+                  let data=try? Data(contentsOf:url),let info=try? JSONSerialization.jsonObject(with:data) as? Dict,
+                  info["entrypoint"] as? String=="cli",info["status"] as? String=="busy",
+                  let id=UUID(uuidString:info["sessionId"] as? String ?? ""),
+                  let ms=info["statusUpdatedAt"] as? Double else{continue}
+            let start=Date(timeIntervalSince1970:ms/1000)
+            if start.timeIntervalSinceNow > -1800 {turns["code"+id.uuidString.lowercased()]=start}
+        }
+        return turns
+    }
+    static func scan(_ turns:[String:Date],since:Date = .distantFuture)->[String:(ClaudeRetry,Date?)] {
         let root=home.appendingPathComponent(".claude/projects")
         guard let dirs=try? fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil) else{return [:]}
-        var results=[String:ClaudeRetry]()
+        var results=[String:(ClaudeRetry,Date?)]()
         for (key,start) in turns {
             let id=String(key.dropFirst(4))
             guard UUID(uuidString:id) != nil else{continue}
@@ -121,7 +163,7 @@ enum ClaudeRetry {
                 defer{try? file.close()}
                 guard let end=try? file.seekToEnd() else{continue}
                 try? file.seek(toOffset:end>65536 ? end-65536:0)
-                if let data=try? file.read(upToCount:65536){results[key]=status(data,since:start)}
+                if let data=try? file.read(upToCount:65536){results[key]=(status(data,since:start),recentFailure(data,since:since))}
                 break
             }
         }
